@@ -144,7 +144,7 @@ const sea=add(wg,water,0,0,0);
 
 // Objects you can pick up
 const items=[];
-function item(o,type,fixed){const it={o,type,fixed,v:V(0,0,0),held:null};items.push(it);return it;}
+function item(o,type,fixed){const it={o,type,fixed,v:V(0,0,0),w:V(0,0,0),held:null};items.push(it);return it;}
 const spot=(a,b)=>{const t=rnd(0,7),q=rnd(a,b)*coast(t);return [Math.cos(t)*q,Math.sin(t)*q];};
 for(let i=0;i<220;i++){
   const [x,z]=spot(.84,.98),o=add(new T.DodecahedronGeometry(rnd(.06,.11)),mat(0x777b80),x,ground(x,z)+.03,z);
@@ -159,9 +159,9 @@ for(let i=0;i<24;i++){
 function tri(pos,col,a,b,c,c1,c2){pos.push(...a,...b,...c);for(const k of [c1,c1,c2])col.push(k.r,k.g,k.b);}
 function mesh(pos,col){const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setAttribute('color',new T.Float32BufferAttribute(col,3));g.computeVertexNormals();return g;}
 const gp=[],gc=[],dark=new T.Color(0x2c5a1c),lit=new T.Color(0x9ccc4a);
-for(let i=0;i<7;i++){
-  const a=i*2.4,x=Math.cos(a)*.05,z=Math.sin(a)*.05,w=.012,h=rnd(.2,.36),bx=x*1.6,bz=z*1.6,L=[x-w,0,z],R=[x+w,0,z],ml=[bx-w*.7,h*.6,bz],mr=[bx+w*.7,h*.6,bz];
-  tri(gp,gc,L,R,ml,dark,lit);tri(gp,gc,R,mr,ml,dark,lit);tri(gp,gc,ml,mr,[x*3,h,z*3],lit,lit);
+{
+  const w=.012,L=[-w,0,0],R=[w,0,0],ml=[-w*.7,.17,.012],mr=[w*.7,.17,.012];
+  tri(gp,gc,L,R,ml,dark,lit);tri(gp,gc,R,mr,ml,dark,lit);tri(gp,gc,ml,mr,[0,.29,.045],lit,lit);
 }
 const clump=mesh(gp,gc),wind={t:{value:0},h0:{value:V(0,9,0)},h1:{value:V(0,9,0)}};
 const grassMat=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide,emissive:0x0a1604});
@@ -175,7 +175,9 @@ grassMat.onBeforeCompile=sh=>{Object.assign(sh.uniforms,wind);
   vec4 mvPosition=modelViewMatrix*wp;gl_Position=projectionMatrix*mvPosition;`);};
 for(let cx=-24;cx<24;cx+=8)for(let cz=-24;cz<24;cz+=8){
   const list=[];
-  for(let i=0;i<900;i++){const x=cx+rnd(0,8),z=cz+rnd(0,8);if(grassAt(x,z))list.push({x,z,r:rnd(0,7),h:Math.max(.4,1.1+noise(x*2.5,z*2.5)*.7+rnd(-.3,.4))});}
+  for(let i=0;i<900;i++){const x=cx+rnd(0,8),z=cz+rnd(0,8);if(!grassAt(x,z))continue;
+    const h=Math.max(.4,1.1+noise(x*2.5,z*2.5)*.7+rnd(-.3,.4));
+    for(let j=0;j<7;j++){const r=j*.9+rnd(0,.5);list.push({x:x+Math.sin(r)*.035,z:z+Math.cos(r)*.035,r,h:h*rnd(.75,1.2)});}}
   if(!list.length)continue;
   const g=clump.clone(); g.boundingSphere=new T.Sphere(V(cx+4,1,cz+4),7);
   const m=new T.InstancedMesh(g,grassMat,list.length); scene.add(m);
@@ -224,7 +226,7 @@ function makeHand(){
 const hands=[0,1].map(i=>{
   const c=renderer.xr.getController(i); rig.add(c);
   const model=makeHand(); c.add(model.g);
-  const h={c,pos:V(0,0,0),vel:V(0,0,0),it:null,pad:null,side:'',model};
+  const h={c,pos:V(0,0,0),vel:V(0,0,0),q:new T.Quaternion(),spin:V(0,0,0),it:null,pad:null,side:'',model};
   c.addEventListener('connected',e=>{h.pad=e.data.gamepad;h.side=e.data.handedness;model.side(h.side==='left'?-1:1);});
   c.addEventListener('squeezestart',()=>grab(h)); c.addEventListener('squeezeend',()=>drop(h));
   c.addEventListener('selectstart',()=>grab(h)); c.addEventListener('selectend',()=>drop(h));
@@ -236,16 +238,21 @@ function grab(h){
   let best=null,d=.18;
   for(const it of items){const k=it.o.position.distanceTo(p);if(!it.held&&k<d){best=it;d=k;}}
   if(!best){
-    const b=blades.find(b=>!b.gone&&Math.hypot(b.x-p.x,b.z-p.z)<.12&&Math.abs(p.y-ground(b.x,b.z)-.15*b.h)<.25);
-    if(b){b.gone=true;place(b);const o=add(clump,leafMat,p.x,p.y,p.z);o.scale.y=b.h;best=item(o,'grass');}
+    let b=null,near=.1;
+    for(const c of blades){
+      if(c.gone||Math.abs(c.x-p.x)>.1||Math.abs(c.z-p.z)>.1)continue;
+      const y=ground(c.x,c.z),k=Math.hypot(c.x-p.x,c.z-p.z,p.y-Math.max(y,Math.min(y+.29*c.h,p.y)));
+      if(k<near){near=k;b=c;}
+    }
+    if(b){b.gone=true;place(b);best=makeBlade(p,.29*b.h);}
   }
   if(!best&&p.y<ground(p.x,p.z)+.35&&ground(p.x,p.z)>-.3&&!grassAt(p.x,p.z)){
     reshape(p,-.16);
     best=makeSand(p);
   }
-  if(best){h.it=best;best.held=h;best.fixed=false;}
+  if(best){h.it=best;best.held=h;best.fixed=false;best.still=0;if(best.type==='stone')best.rel=h.q.clone().invert().multiply(best.o.quaternion);}
 }
-function drop(h){if(!h.it)return;h.it.v.copy(h.vel);h.it.held=null;h.it=null;}
+function drop(h){if(!h.it)return;h.it.v.copy(h.vel);if(h.it.type==='stone')h.it.w.copy(h.spin);h.it.held=null;h.it=null;}
 
 function collide(o,v,pad){
   for(const b of boulders){
@@ -265,7 +272,91 @@ function push(sand){
     it.v.copy(sv).addScaledVector(d,.8);
   }
 }
+function makeBlade(p,len){
+  const n=6,seg=len/(n-1),pts=[...Array(n)].map((_,i)=>V(p.x,p.y+i*seg,p.z));
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(new Float32Array(n*6),3));
+  g.setAttribute('color',new T.Float32BufferAttribute(pts.flatMap((_,i)=>{const c=dark.clone().lerp(lit,i/(n-1));return [c.r,c.g,c.b,c.r,c.g,c.b];}),3));
+  g.setIndex([...Array(n-1)].flatMap((_,i)=>[i*2,i*2+1,i*2+2,i*2+1,i*2+3,i*2+2]));
+  const o=add(g,leafMat,0,0,0);o.frustumCulled=false;
+  const m=new T.Mesh(g,leafMat);m.frustumCulled=false;scene.remove(o);scene.add(m);
+  const anchor=new T.Object3D();anchor.position.copy(p);
+  const it=item(anchor,'grass');it.pts=pts;it.old=pts.map(q=>q.clone());it.seg=seg;it.mesh=m;return it;
+}
+function rope(it,dt,t){
+  const P=it.pts,O=it.old;
+  for(let i=0;i<P.length;i++){
+    const q=P[i],vel=q.clone().sub(O[i]).multiplyScalar(.95);O[i].copy(q);q.add(vel);q.y-=5*dt*dt;
+    q.x+=Math.sin(t*2+q.z*3)*.3*dt*dt;
+  }
+  for(let k=0;k<6;k++){
+    if(it.held)P[0].copy(it.held.pos);
+    for(let i=1;i<P.length;i++){
+      const d=P[i].clone().sub(P[i-1]),len=d.length()||1e-4;d.multiplyScalar((len-it.seg)/len);
+      if(it.held&&i===1)P[i].sub(d);else{d.multiplyScalar(.5);P[i-1].add(d);P[i].sub(d);}
+    }
+    for(let i=2;i<P.length;i++){ // slight stiffness
+      const d=P[i].clone().sub(P[i-2]),len=d.length()||1e-4;d.multiplyScalar((len-it.seg*2)/len*.04);P[i-2].add(d);P[i].sub(d);
+    }
+  }
+  P.forEach((q,i)=>{
+    const g=ground(q.x,q.z),floor=Math.max(g,g<0?0:g)+.008;
+    if(q.y<floor){q.y=floor;O[i].lerp(q,.5);}
+  });
+  it.o.position.copy(it.held?it.held.pos:P[2]);
+  const A=it.mesh.geometry.attributes.position;
+  P.forEach((q,i)=>{const d=(P[i+1]||q).clone().sub(P[i-1]||q),side=d.cross(V(.3,.2,1)).setLength(.012*(1-i/P.length*.85));
+    A.setXYZ(i*2,q.x-side.x,q.y-side.y,q.z-side.z);A.setXYZ(i*2+1,q.x+side.x,q.y+side.y,q.z+side.z);});
+  A.needsUpdate=true;it.mesh.geometry.computeVertexNormals();
+}
+function rigid(it,dt){
+  const o=it.o,v=it.v,w=it.w;
+  if(!it.pts){
+    const a=o.geometry.attributes.position,seen={};it.pts=[];
+    for(let i=0;i<a.count;i++){const q=V(a.getX(i),a.getY(i)*o.scale.y,a.getZ(i)),k=q.toArray().map(n=>n.toFixed(3)).join();if(!seen[k]){seen[k]=1;it.pts.push(q);}}
+    it.r=o.geometry.parameters.radius;
+  }
+  const I=.35*it.r*it.r,h=dt/4;
+  for(let s=0;s<4;s++){
+    const was=o.position.y;v.y-=9.8*h;o.position.addScaledVector(v,h);
+    const sp=w.length();if(sp>.001)o.quaternion.premultiply(new T.Quaternion().setFromAxisAngle(w.clone().divideScalar(sp),sp*h));
+    const g=ground(o.position.x,o.position.z),flat=Math.hypot(v.x,v.z);
+    if(g<0&&o.position.y<0){
+      if(was>=0&&flat>2.5&&-v.y<flat*.7){o.position.y=.01;v.y=-v.y*.65;v.x*=.85;v.z*=.85;}
+      else{v.multiplyScalar(1-4*h);w.multiplyScalar(1-3*h);v.y+=4*h;}
+    }
+    collide(o,v,it.r*.7);
+    const x=o.position.x,z=o.position.z,n=V(ground(x-D,z)-ground(x+D,z),2*D,ground(x,z-D)-ground(x,z+D)).normalize();
+    let deep=0;
+    for(const local of it.pts){
+      const r=local.clone().applyQuaternion(o.quaternion),pen=ground(x+r.x,z+r.z)-(o.position.y+r.y);
+      if(pen<=0)continue;
+      deep=Math.max(deep,pen);
+      const vel=w.clone().cross(r).add(v),vn=vel.dot(n);
+      if(vn>=0)continue;
+      const rn=r.clone().cross(n),j=-(vn<-1?1.25:1)*vn/(1+rn.lengthSq()/I);
+      v.addScaledVector(n,j);w.addScaledVector(rn,j/I);
+      const slide=vel.addScaledVector(n,-vn),speed=slide.length();
+      if(speed>1e-4){
+        slide.divideScalar(speed);const rt=r.clone().cross(slide),f=Math.min(.6*j,speed/(1+rt.lengthSq()/I));
+        v.addScaledVector(slide,-f);w.addScaledVector(rt,-f/I);
+      }
+    }
+    if(deep>0){o.position.y+=deep*.8;w.multiplyScalar(1-h);}
+    it.still=deep>0&&v.length()<.12&&w.length()<1.5?(it.still||0)+h:0;
+    if(it.still>.4){v.set(0,0,0);w.set(0,0,0);it.fixed=true;break;}
+  }
+  for(const b of items){ // stones knock into each other
+    if(b===it||b.type!=='stone'||b.held)continue;
+    const d=b.o.position.clone().sub(o.position),k=d.length(),min=.13;
+    if(k>=min||k<.001)continue;
+    d.divideScalar(k);const hit=Math.max(0,v.clone().sub(b.v).dot(d));
+    o.position.addScaledVector(d,(k-min)*.5);b.o.position.addScaledVector(d,(min-k)*.5);
+    v.addScaledVector(d,-hit*.7);b.v.addScaledVector(d,hit*.7);
+    if(hit>.15){b.fixed=false;b.still=0;}
+  }
+}
 function physics(it,dt){
+  if(it.type==='stone')return rigid(it,dt);
   const o=it.o,v=it.v,was=o.position.y;
   v.y-=(it.type==='grass'?3:9.8)*dt; o.position.addScaledVector(v,dt);
   const g=ground(o.position.x,o.position.z),flat=Math.hypot(v.x,v.z);
@@ -289,6 +380,8 @@ renderer.setAnimationLoop(ms=>{
   for(const h of hands){
     const p=h.c.getWorldPosition(V(0,0,0));
     h.vel.lerp(p.clone().sub(h.pos).divideScalar(dt),.4); h.pos.copy(p);
+    const q=h.c.getWorldQuaternion(new T.Quaternion()),dq=q.clone().multiply(h.q.clone().invert()),sg2=dq.w<0?-1:1;
+    h.spin.lerp(V(dq.x,dq.y,dq.z).multiplyScalar(2*sg2/dt).clampLength(0,25),.4); h.q.copy(q);
     if(h.pad){const b=h.pad.buttons;h.model.curl(Math.max(b[0]?b[0].value:0,b[1]?b[1].value:0));}
     const a=h.pad&&h.pad.axes; if(!a)continue;
     const x=a[2]||0,y=a[3]||0;
@@ -305,8 +398,9 @@ renderer.setAnimationLoop(ms=>{
   const head=camera.getWorldPosition(V(0,0,0));
   rig.position.y=Math.max(-.4,ground(head.x,head.z));
   for(const it of [...items]){
+    if(it.type==='grass'){rope(it,dt,t);continue;}
     if(it.held){
-      it.o.position.copy(it.held.pos);
+      it.o.position.copy(it.held.pos);if(it.type==='stone')it.o.quaternion.copy(it.held.q).multiply(it.rel);
     } else if(!it.fixed)physics(it,dt);
     if(it.type==='sand'&&items.includes(it)){jiggle(it,dt,t);push(it);}
   }
