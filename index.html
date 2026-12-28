@@ -14,11 +14,41 @@ const T=THREE, V=(x,y,z)=>new T.Vector3(x,y,z), rnd=(a,b)=>a+Math.random()*(b-a)
 const renderer=new T.WebGLRenderer({antialias:true});
 renderer.setSize(innerWidth,innerHeight); renderer.xr.enabled=true;
 document.body.appendChild(renderer.domElement);
-const scene=new T.Scene(); scene.background=new T.Color(0x9fd8ff); scene.fog=new T.Fog(0x9fd8ff,20,90);
+const scene=new T.Scene(); scene.fog=new T.Fog(0x9fd8ff,20,90);
 const camera=new T.PerspectiveCamera(70,innerWidth/innerHeight,.05,200); camera.position.y=1.6;
 const rig=new T.Group(); rig.position.set(0,.6,6); rig.add(camera); scene.add(rig);
-scene.add(new T.HemisphereLight(0xffffff,0x886644,.8));
-const sun=new T.DirectionalLight(0xfff0d0,.7); sun.position.set(5,10,3); scene.add(sun);
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=T.PCFSoftShadowMap;
+const hemi=new T.HemisphereLight(0xcfe8ff,0x8a6a48,.6); scene.add(hemi);
+const sun=new T.DirectionalLight(0xfff0d0,.9); scene.add(sun);
+sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); sun.shadow.bias=-.001; sun.shadow.normalBias=.02;
+Object.assign(sun.shadow.camera,{left:-10,right:10,top:10,bottom:-10,far:60});
+const skyU={top:{value:new T.Color()},low:{value:new T.Color()},dir:{value:new T.Vector3()},glow:{value:new T.Color()}};
+const sky=new T.Mesh(new T.SphereGeometry(100,32,16),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:skyU,
+vertexShader:`varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+fragmentShader:`uniform vec3 top,low,dir,glow;varying vec3 d;void main(){vec3 n=normalize(d);
+vec3 c=mix(low,top,pow(max(n.y,0.),.5));float s=max(dot(n,dir),0.);
+c+=glow*(pow(s,8.)*.25+pow(s,200.)*.6+smoothstep(.9994,.9997,s)*2.);
+float m=max(dot(n,-dir),0.);c+=vec3(.8,.85,1.)*(smoothstep(.9995,.9997,m)+pow(m,300.)*.25);
+gl_FragColor=vec4(c,1.);}`})); scene.add(sky);
+const sp=[];for(let i=0;i<600;i++){const v=V(rnd(-1,1),rnd(.05,1),rnd(-1,1)).normalize().multiplyScalar(95);sp.push(v.x,v.y,v.z);}
+const sg=new T.BufferGeometry();sg.setAttribute('position',new T.Float32BufferAttribute(sp,3));
+const stars=new T.Points(sg,new T.PointsMaterial({color:0xffffff,size:1.5,sizeAttenuation:false,transparent:true,fog:false}));scene.add(stars);
+const col3=(a,b,k)=>new T.Color(a).lerp(new T.Color(b),k);
+function daylight(t){
+  const a=.6+t*Math.PI*2/240,d=V(Math.cos(a),Math.sin(a),.35).normalize(); // 4 minute day
+  const day=T.MathUtils.smoothstep(d.y,-.1,.3),dusk=Math.max(0,1-Math.abs(d.y)*3.5);
+  skyU.dir.value.copy(d);
+  skyU.top.value.copy(col3(0x040818,0x2f7fd8,day));
+  skyU.low.value.copy(col3(0x0f1b36,0xbfe4ff,day).lerp(new T.Color(0xff8a4a),dusk*.8));
+  skyU.glow.value.copy(col3(0xff6a20,0xfff2d0,day)).multiplyScalar(d.y>-.15?1:0);
+  scene.fog.color.copy(skyU.low.value);
+  const up=d.y>0;
+  sun.position.copy(d).multiplyScalar(up?20:-20);
+  sun.color.copy(up?col3(0xff7a30,0xfff0d8,day):new T.Color(0x7f9cff));
+  sun.intensity=up?Math.min(1,d.y*5)*1.05:Math.min(1,-d.y*5)*.3;
+  hemi.intensity=.18+.45*day; stars.material.opacity=1-day;
+  water.uniforms.dir.value.copy(d); water.uniforms.light.value=.15+.85*day; water.uniforms.sky.value.copy(skyU.low.value);
+}
 const mat=c=>new T.MeshLambertMaterial({color:c});
 function add(geo,m,x,y,z){const o=new T.Mesh(geo,m);o.position.set(x,y,z);scene.add(o);return o;}
 
@@ -35,6 +65,7 @@ gg.setAttribute('color',new T.Float32BufferAttribute(col,3)); gg.computeVertexNo
 scene.add(new T.Mesh(gg,new T.MeshLambertMaterial({vertexColors:true})));
 const clampi=v=>Math.max(0,Math.min(N,Math.round((v+S/2)/S*N)));
 const ground=(x,z)=>P.getY(clampi(z)*(N+1)+clampi(x));
+const C0=gg.attributes.color.array.slice();
 function reshape(p,amount){
   const R=.2,C=gg.attributes.color,d=S/N;
   const x0=clampi(p.x-R),x1=clampi(p.x+R),z0=clampi(p.z-R),z1=clampi(p.z+R);
@@ -43,6 +74,7 @@ function reshape(p,amount){
     if(k<1){
       const f=1-k*k; P.setY(i,P.getY(i)+amount*f);
       if(amount<0){const m=1-.3*f;C.setXYZ(i,C.getX(i)*m,C.getY(i)*m,C.getZ(i)*m);} // damp sand inside the hole
+      else C.setXYZ(i,C.getX(i)+(C0[i*3]-C.getX(i))*f,C.getY(i)+(C0[i*3+1]-C.getY(i))*f,C.getZ(i)+(C0[i*3+2]-C.getZ(i))*f);
     }
   }
   // relight only the area that changed
@@ -53,11 +85,16 @@ function reshape(p,amount){
     A.setXYZ(iz*(N+1)+ix,n.x,n.y,n.z);
   }
   P.needsUpdate=A.needsUpdate=C.needsUpdate=true;
+  for(const it of items){
+    const q=it.o.position;
+    if(it.held||Math.hypot(q.x-p.x,q.z-p.z)>R+.05)continue;
+    if(it.type==='grass')q.y=ground(q.x,q.z); else it.fixed=false; // fall into holes, ride up on mounds
+  }
 }
 function makeSand(p){
   const geo=new T.IcosahedronGeometry(.09,3);
   const o=add(geo,mat(0xd9bd80),p.x,p.y,p.z);
-  const it=item(o,'sand'); it.base=geo.attributes.position.array.slice();
+  const it=item(o,'sand'); o.castShadow=o.receiveShadow=true; it.base=geo.attributes.position.array.slice();
   it.wob=V(0,0,0); it.wv=V(0,0,0); it.last=V(0,0,0);
   return it;
 }
@@ -79,15 +116,18 @@ function jiggle(it,dt,t){
 }
 
 // Water
-const water=new T.ShaderMaterial({transparent:true,uniforms:{t:{value:0}},
+const water=new T.ShaderMaterial({transparent:true,uniforms:{t:{value:0},light:{value:1},dir:{value:new T.Vector3(0,1,0)},sky:{value:new T.Color()}},
 vertexShader:`uniform float t;varying vec3 w;void main(){vec3 p=position;
 p.y+=sin(p.x*1.3+t)*.025+sin(p.z*1.7+t*1.3)*.025;w=p;
 gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
-fragmentShader:`uniform float t;varying vec3 w;void main(){float r=length(w.xz);
+fragmentShader:`uniform float t,light;uniform vec3 dir,sky;varying vec3 w;void main(){float r=length(w.xz);
 vec3 c=mix(vec3(.2,.8,.75),vec3(.02,.3,.55),smoothstep(9.,18.,r));
 float foam=smoothstep(.8,1.,sin(r*7.+t*2.+sin(w.x*2.)))*(1.-smoothstep(9.,10.5,r));
 float glint=pow(max(0.,sin(w.x*4.+t)*sin(w.z*3.-t)),8.);
-gl_FragColor=vec4(c+foam*.6+glint*.3,.78);}`});
+vec3 n=normalize(vec3(sin(w.x*3.+t)*.08+sin(w.z*7.-t*2.)*.04,1.,sin(w.z*4.+t*1.4)*.08+sin(w.x*9.+t)*.04));
+vec3 e=normalize(cameraPosition-w);float fr=pow(1.-max(dot(n,e),0.),4.);
+float spec=pow(max(dot(reflect(-dir,n),e),0.),120.)*step(0.,dir.y);
+gl_FragColor=vec4(mix((c+foam*.6)*light,sky,fr*.8)+vec3(1.,.9,.7)*spec+glint*.1*light,.8);}`});
 const wg=new T.PlaneGeometry(160,160,200,200); wg.rotateX(-Math.PI/2);
 const sea=add(wg,water,0,0,0);
 
@@ -157,6 +197,18 @@ function grab(h){
 }
 function drop(h){if(!h.it)return;h.it.v.copy(h.vel);h.it.held=null;h.it=null;}
 
+function push(sand){
+  const p=sand.o.position;
+  for(const it of items){
+    if(it.held||it.type==='sand')continue;
+    const o=it.o,d=o.position.clone().sub(p); if(it.type==='grass')d.y+=.12;
+    const k=d.length(); if(k>.16||k<.001)continue;
+    d.divideScalar(k);
+    if(it.type==='grass'){o.rotation.set(d.z*1.1,0,-d.x*1.1);continue;}
+    o.position.addScaledVector(d,.16-k); it.fixed=false;
+    it.v.copy(sand.held?sand.held.vel:sand.v).multiplyScalar(.6).addScaledVector(d,.5);
+  }
+}
 function physics(it,dt){
   const o=it.o,v=it.v,was=o.position.y;
   v.y-=(it.type==='grass'?3:9.8)*dt; o.position.addScaledVector(v,dt);
@@ -167,14 +219,16 @@ function physics(it,dt){
   }
   if(o.position.y<0&&g<0)v.multiplyScalar(1-3*dt);
   if(o.position.y<g+.02){
-    o.position.y=g+(it.type==='sand'?.04:.02);v.set(0,0,0);it.fixed=true;
+    if(it.type==='sand'){items.splice(items.indexOf(it),1);scene.remove(o);o.geometry.dispose();reshape(o.position,.16);return;}
+    o.position.y=g+.02;v.set(0,0,0);it.fixed=true;
   } else if(it.type==='stone')o.rotation.y+=flat*dt*4;
 }
 
+scene.traverse(o=>{if(o.isMesh&&o!==sky&&o!==sea){o.castShadow=o.receiveShadow=true;}});
 let last=0,turned=false;
 renderer.setAnimationLoop(ms=>{
   const t=ms/1000,dt=Math.min(.03,t-last)||.016; last=t;
-  water.uniforms.t.value=t; sea.position.y=Math.sin(t*.8)*.04;
+  water.uniforms.t.value=t; daylight(t); sea.position.y=Math.sin(t*.8)*.04;
   for(const h of hands){
     const p=h.c.getWorldPosition(V(0,0,0));
     h.vel.lerp(p.clone().sub(h.pos).divideScalar(dt),.4); h.pos.copy(p);
@@ -197,8 +251,9 @@ renderer.setAnimationLoop(ms=>{
     if(it.held){
       it.o.position.copy(it.held.pos);
     } else if(!it.fixed)physics(it,dt);
-    if(it.type==='sand')jiggle(it,dt,t);
+    if(it.type==='sand'&&items.includes(it)){jiggle(it,dt,t);push(it);}
   }
+  sky.position.copy(head); stars.position.copy(head);
   renderer.render(scene,camera);
 });
 
