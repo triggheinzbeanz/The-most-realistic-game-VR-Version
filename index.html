@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Island</title>
+<style>body{margin:0;overflow:hidden}button{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);font-size:24px;padding:14px 28px}</style>
+</head>
+<body>
+<button id="go">Enter VR</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE, V=(x,y,z)=>new T.Vector3(x,y,z), rnd=(a,b)=>a+Math.random()*(b-a);
+const renderer=new T.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight); renderer.xr.enabled=true;
+document.body.appendChild(renderer.domElement);
+const scene=new T.Scene(); scene.background=new T.Color(0x9fd8ff); scene.fog=new T.Fog(0x9fd8ff,20,90);
+const camera=new T.PerspectiveCamera(70,innerWidth/innerHeight,.05,200); camera.position.y=1.6;
+const rig=new T.Group(); rig.position.set(0,.6,6); rig.add(camera); scene.add(rig);
+scene.add(new T.HemisphereLight(0xffffff,0x886644,.8));
+const sun=new T.DirectionalLight(0xfff0d0,.7); sun.position.set(5,10,3); scene.add(sun);
+const mat=c=>new T.MeshLambertMaterial({color:c});
+function add(geo,m,x,y,z){const o=new T.Mesh(geo,m);o.position.set(x,y,z);scene.add(o);return o;}
+
+// Sand: a height map that can be dug
+const N=160,S=24;
+const gg=new T.PlaneGeometry(S,S,N,N); gg.rotateX(-Math.PI/2);
+const P=gg.attributes.position, col=[];
+for(let i=0;i<P.count;i++){
+  const x=P.getX(i),z=P.getZ(i),r=Math.hypot(x,z);
+  P.setY(i,Math.max(-1.5,1-(r/9)**2)+Math.sin(x*3)*Math.cos(z*2)*.02);
+  const c=new T.Color(r<3.5?0x8a9a4a:0xe8cf95); c.offsetHSL(0,0,rnd(-.03,.03)); col.push(c.r,c.g,c.b);
+}
+gg.setAttribute('color',new T.Float32BufferAttribute(col,3)); gg.computeVertexNormals();
+scene.add(new T.Mesh(gg,new T.MeshLambertMaterial({vertexColors:true})));
+const clampi=v=>Math.max(0,Math.min(N,Math.round((v+S/2)/S*N)));
+const ground=(x,z)=>P.getY(clampi(z)*(N+1)+clampi(x));
+function reshape(p,amount){
+  for(let iz=clampi(p.z-.25);iz<=clampi(p.z+.25);iz++)for(let ix=clampi(p.x-.25);ix<=clampi(p.x+.25);ix++){
+    const i=iz*(N+1)+ix,d=Math.hypot(P.getX(i)-p.x,P.getZ(i)-p.z)/.25;
+    if(d<1)P.setY(i,P.getY(i)+amount*(1-d*d));
+  }
+  P.needsUpdate=true; gg.computeVertexNormals();
+}
+
+// Water
+const water=new T.ShaderMaterial({transparent:true,uniforms:{t:{value:0}},
+vertexShader:`uniform float t;varying vec3 w;void main(){vec3 p=position;
+p.y+=sin(p.x*1.3+t)*.025+sin(p.z*1.7+t*1.3)*.025;w=p;
+gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
+fragmentShader:`uniform float t;varying vec3 w;void main(){float r=length(w.xz);
+vec3 c=mix(vec3(.2,.8,.75),vec3(.02,.3,.55),smoothstep(9.,18.,r));
+float foam=smoothstep(.8,1.,sin(r*7.+t*2.+sin(w.x*2.)))*(1.-smoothstep(9.,10.5,r));
+float glint=pow(max(0.,sin(w.x*4.+t)*sin(w.z*3.-t)),8.);
+gl_FragColor=vec4(c+foam*.6+glint*.3,.78);}`});
+const wg=new T.PlaneGeometry(160,160,200,200); wg.rotateX(-Math.PI/2);
+const sea=add(wg,water,0,0,0);
+
+// Objects you can pick up
+const items=[];
+function item(o,type,fixed){const it={o,type,fixed,v:V(0,0,0),held:null};items.push(it);return it;}
+for(let i=0;i<50;i++){
+  const a=rnd(0,7),r=rnd(6,8.8),x=Math.cos(a)*r,z=Math.sin(a)*r;
+  const o=add(new T.DodecahedronGeometry(rnd(.06,.1)),mat(0x777b80),x,ground(x,z)+.03,z);
+  o.scale.y=.35; item(o,'stone',true);
+}
+for(let i=0;i<9;i++){ // big rocks
+  const a=rnd(0,7),x=Math.cos(a)*8.8,z=Math.sin(a)*8.8;
+  add(new T.DodecahedronGeometry(rnd(.3,.7)),mat(0x55585c),x,ground(x,z),z);
+}
+const blade=new T.ConeGeometry(.018,.25,4); blade.translate(0,.12,0);
+for(let i=0;i<220;i++){
+  const a=rnd(0,7),r=rnd(0,3.6),x=Math.cos(a)*r,z=Math.sin(a)*r;
+  const o=add(blade,mat(0x4f9a35),x,ground(x,z),z); o.rotation.set(rnd(-.3,.3),0,rnd(-.3,.3)); item(o,'grass',true);
+}
+// Palms (scenery for now)
+for(const [x,z] of [[-2,-1],[2.5,1],[0,-3]]){
+  const y=ground(x,z);
+  add(new T.CylinderGeometry(.1,.16,3,8),mat(0x8a6238),x,y+1.5,z);
+  for(let i=0;i<7;i++){
+    const g=new T.ConeGeometry(.25,1.5,4); g.translate(0,.75,0);
+    const leaf=add(g,mat(0x2f8a3a),x,y+3,z); leaf.scale.z=.1; leaf.rotation.order='YXZ'; leaf.rotation.set(1.8,i*.9,0);
+  }
+}
+
+// Hands
+const hands=[0,1].map(i=>{
+  const c=renderer.xr.getController(i); rig.add(c);
+  c.add(new T.Mesh(new T.SphereGeometry(.035,12,8),mat(0xd9a074)));
+  const h={c,pos:V(0,0,0),vel:V(0,0,0),it:null,pad:null,side:''};
+  c.addEventListener('connected',e=>{h.pad=e.data.gamepad;h.side=e.data.handedness;});
+  c.addEventListener('squeezestart',()=>grab(h)); c.addEventListener('squeezeend',()=>drop(h));
+  c.addEventListener('selectstart',()=>grab(h)); c.addEventListener('selectend',()=>drop(h));
+  return h;
+});
+function grab(h){
+  if(h.it)return;
+  const p=h.c.getWorldPosition(V(0,0,0));
+  let best=null,d=.18;
+  for(const it of items){const k=it.o.position.distanceTo(p);if(!it.held&&k<d){best=it;d=k;}}
+  if(!best&&p.y<ground(p.x,p.z)+.1&&ground(p.x,p.z)>-.3&&Math.hypot(p.x,p.z)>3.6){
+    reshape(p,-.1);
+    best=item(add(new T.IcosahedronGeometry(.09,2),mat(0xd9bd80),p.x,p.y,p.z),'sand');
+    best.wob=V(0,0,0); best.wv=V(0,0,0);
+  }
+  if(best){h.it=best;best.held=h;best.fixed=false;}
+}
+function drop(h){if(!h.it)return;h.it.v.copy(h.vel);h.it.held=null;h.it=null;}
+
+function physics(it,dt){
+  const o=it.o,v=it.v,was=o.position.y;
+  v.y-=(it.type==='grass'?3:9.8)*dt; o.position.addScaledVector(v,dt);
+  const g=ground(o.position.x,o.position.z),flat=Math.hypot(v.x,v.z);
+  if(was>0&&o.position.y<=0&&g<0){
+    if(it.type==='stone'&&flat>2.5&&-v.y<flat*.7){o.position.y=.01;v.y=-v.y*.65;v.x*=.82;v.z*=.82;}
+    else v.multiplyScalar(.3);
+  }
+  if(o.position.y<0&&g<0)v.multiplyScalar(1-3*dt);
+  if(o.position.y<g+.02){
+    if(it.type==='sand'){reshape(o.position,.1);scene.remove(o);items.splice(items.indexOf(it),1);return;}
+    o.position.y=g+.02;v.set(0,0,0);it.fixed=true;
+  } else if(it.type==='stone')o.rotation.y+=flat*dt*4;
+}
+
+let last=0,turned=false;
+renderer.setAnimationLoop(ms=>{
+  const t=ms/1000,dt=Math.min(.03,t-last)||.016; last=t;
+  water.uniforms.t.value=t; sea.position.y=Math.sin(t*.8)*.04;
+  for(const h of hands){
+    const p=h.c.getWorldPosition(V(0,0,0));
+    h.vel.lerp(p.clone().sub(h.pos).divideScalar(dt),.4); h.pos.copy(p);
+    const a=h.pad&&h.pad.axes; if(!a)continue;
+    const x=a[2]||0,y=a[3]||0;
+    if(h.side==='left'&&Math.hypot(x,y)>.15){
+      const f=camera.getWorldDirection(V(0,0,0)); f.y=0; f.normalize();
+      const nx=rig.position.x+(-f.x*y-f.z*x)*2*dt,nz=rig.position.z+(-f.z*y+f.x*x)*2*dt;
+      if(Math.hypot(nx,nz)<10){rig.position.x=nx;rig.position.z=nz;}
+    }
+    if(h.side==='right'){
+      if(Math.abs(x)>.7&&!turned){rig.rotation.y-=Math.sign(x)*Math.PI/6;turned=true;}
+      if(Math.abs(x)<.3)turned=false;
+    }
+  }
+  const head=camera.getWorldPosition(V(0,0,0));
+  rig.position.y=Math.max(-.4,ground(head.x,head.z));
+  for(const it of [...items]){
+    if(it.held){
+      it.o.position.copy(it.held.pos);
+      if(it.type==='sand'){ // jiggle spring
+        it.wv.addScaledVector(it.held.vel,dt*2).addScaledVector(it.wob,-200*dt).multiplyScalar(1-5*dt);
+        it.wob.addScaledVector(it.wv,dt);
+        it.o.scale.set(1,1,1).add(it.wob.clone().multiplyScalar(2).clampScalar(-.4,.4));
+      }
+    } else if(!it.fixed)physics(it,dt);
+  }
+  renderer.render(scene,camera);
+});
+
+const go=document.getElementById('go');
+go.onclick=async()=>{
+  if(!navigator.xr){go.textContent='VR not available here';return;}
+  try{
+    const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
+    renderer.xr.setSession(s); go.hidden=true; s.addEventListener('end',()=>go.hidden=false);
+  }catch(e){go.textContent='Could not start VR';}
+};
+</script>
+</body>
+</html>
