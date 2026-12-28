@@ -23,7 +23,7 @@ const mat=c=>new T.MeshLambertMaterial({color:c});
 function add(geo,m,x,y,z){const o=new T.Mesh(geo,m);o.position.set(x,y,z);scene.add(o);return o;}
 
 // Sand: a height map that can be dug
-const N=160,S=24;
+const N=220,S=24;
 const gg=new T.PlaneGeometry(S,S,N,N); gg.rotateX(-Math.PI/2);
 const P=gg.attributes.position, col=[];
 for(let i=0;i<P.count;i++){
@@ -36,11 +36,46 @@ scene.add(new T.Mesh(gg,new T.MeshLambertMaterial({vertexColors:true})));
 const clampi=v=>Math.max(0,Math.min(N,Math.round((v+S/2)/S*N)));
 const ground=(x,z)=>P.getY(clampi(z)*(N+1)+clampi(x));
 function reshape(p,amount){
-  for(let iz=clampi(p.z-.25);iz<=clampi(p.z+.25);iz++)for(let ix=clampi(p.x-.25);ix<=clampi(p.x+.25);ix++){
-    const i=iz*(N+1)+ix,d=Math.hypot(P.getX(i)-p.x,P.getZ(i)-p.z)/.25;
-    if(d<1)P.setY(i,P.getY(i)+amount*(1-d*d));
+  const R=.2,C=gg.attributes.color,d=S/N;
+  const x0=clampi(p.x-R),x1=clampi(p.x+R),z0=clampi(p.z-R),z1=clampi(p.z+R);
+  for(let iz=z0;iz<=z1;iz++)for(let ix=x0;ix<=x1;ix++){
+    const i=iz*(N+1)+ix,k=Math.hypot(P.getX(i)-p.x,P.getZ(i)-p.z)/R;
+    if(k<1){
+      const f=1-k*k; P.setY(i,P.getY(i)+amount*f);
+      if(amount<0){const m=1-.3*f;C.setXYZ(i,C.getX(i)*m,C.getY(i)*m,C.getZ(i)*m);} // damp sand inside the hole
+    }
   }
-  P.needsUpdate=true; gg.computeVertexNormals();
+  // relight only the area that changed
+  const h=(ix,iz)=>P.getY(Math.max(0,Math.min(N,iz))*(N+1)+Math.max(0,Math.min(N,ix)));
+  const n=V(0,0,0),A=gg.attributes.normal;
+  for(let iz=Math.max(0,z0-1);iz<=Math.min(N,z1+1);iz++)for(let ix=Math.max(0,x0-1);ix<=Math.min(N,x1+1);ix++){
+    n.set(h(ix-1,iz)-h(ix+1,iz),2*d,h(ix,iz-1)-h(ix,iz+1)).normalize();
+    A.setXYZ(iz*(N+1)+ix,n.x,n.y,n.z);
+  }
+  P.needsUpdate=A.needsUpdate=C.needsUpdate=true;
+}
+function makeSand(p){
+  const geo=new T.IcosahedronGeometry(.09,3);
+  const o=add(geo,mat(0xd9bd80),p.x,p.y,p.z);
+  const it=item(o,'sand'); it.base=geo.attributes.position.array.slice();
+  it.wob=V(0,0,0); it.wv=V(0,0,0); it.last=V(0,0,0);
+  return it;
+}
+function jiggle(it,dt,t){
+  const vel=it.held?it.held.vel:it.v, acc=vel.clone().sub(it.last).divideScalar(dt).clampLength(0,30);
+  it.last.copy(vel);
+  it.wv.addScaledVector(acc,-.25*dt).addScaledVector(it.wob,-220*dt).multiplyScalar(Math.max(0,1-4*dt));
+  it.wob.addScaledVector(it.wv,dt).clampLength(0,.06);
+  const w=it.wob,m=w.length(),b=it.base,q=it.o.geometry.attributes.position;
+  const flat=it.held||!it.fixed?1:.6; // slumps when resting
+  for(let i=0;i<q.count;i++){
+    const x=b[i*3],y=b[i*3+1],z=b[i*3+2];
+    const along=m>.0001?(x*w.x+y*w.y+z*w.z)/(m*.09):0;
+    const lump=1+Math.sin(x*70)*Math.sin(y*80)*Math.sin(z*60)*.12+Math.sin(x*45+y*55+z*35+t*22)*m*3;
+    const k=.5+along*.9;
+    q.setXYZ(i,x*lump/Math.sqrt(flat)+w.x*k,y*lump*flat+w.y*k,z*lump/Math.sqrt(flat)+w.z*k);
+  }
+  q.needsUpdate=true; it.o.geometry.computeVertexNormals();
 }
 
 // Water
@@ -115,9 +150,8 @@ function grab(h){
   let best=null,d=.18;
   for(const it of items){const k=it.o.position.distanceTo(p);if(!it.held&&k<d){best=it;d=k;}}
   if(!best&&p.y<ground(p.x,p.z)+.35&&ground(p.x,p.z)>-.3&&Math.hypot(p.x,p.z)>3.6){
-    reshape(p,-.1);
-    best=item(add(new T.IcosahedronGeometry(.09,2),mat(0xd9bd80),p.x,p.y,p.z),'sand');
-    best.wob=V(0,0,0); best.wv=V(0,0,0);
+    reshape(p,-.16);
+    best=makeSand(p);
   }
   if(best){h.it=best;best.held=h;best.fixed=false;}
 }
@@ -133,8 +167,7 @@ function physics(it,dt){
   }
   if(o.position.y<0&&g<0)v.multiplyScalar(1-3*dt);
   if(o.position.y<g+.02){
-    if(it.type==='sand'){reshape(o.position,.1);scene.remove(o);items.splice(items.indexOf(it),1);return;}
-    o.position.y=g+.02;v.set(0,0,0);it.fixed=true;
+    o.position.y=g+(it.type==='sand'?.04:.02);v.set(0,0,0);it.fixed=true;
   } else if(it.type==='stone')o.rotation.y+=flat*dt*4;
 }
 
@@ -163,12 +196,8 @@ renderer.setAnimationLoop(ms=>{
   for(const it of [...items]){
     if(it.held){
       it.o.position.copy(it.held.pos);
-      if(it.type==='sand'){ // jiggle spring
-        it.wv.addScaledVector(it.held.vel,dt*2).addScaledVector(it.wob,-200*dt).multiplyScalar(1-5*dt);
-        it.wob.addScaledVector(it.wv,dt);
-        it.o.scale.set(1,1,1).add(it.wob.clone().multiplyScalar(2).clampScalar(-.4,.4));
-      }
     } else if(!it.fixed)physics(it,dt);
+    if(it.type==='sand')jiggle(it,dt,t);
   }
   renderer.render(scene,camera);
 });
