@@ -84,11 +84,27 @@ for(const [x,z] of [[-2,-1],[2.5,1],[0,-3]]){
 }
 
 // Hands
+function makeHand(){
+  const skin=mat(0xd9a074),g=new T.Group(),joints=[];
+  const box=(w,h,d,z)=>{const m=new T.Mesh(new T.BoxGeometry(w,h,d),skin);m.position.z=z;return m;};
+  g.add(box(.028,.085,.085,.065));
+  const wrist=box(.035,.06,.08,.145); g.add(wrist);
+  function finger(y,z,len,tilt){
+    const base=new T.Group(); base.position.set(0,y,z); base.rotation.x=tilt; g.add(base);
+    const tip=new T.Group(); tip.position.z=-len;
+    base.add(box(.019,.018,len,-len/2),tip); tip.add(box(.017,.016,len*.8,-len*.4));
+    joints.push([base,tip]);
+  }
+  [.032,.011,-.01,-.031].forEach((y,i)=>finger(y,.022,i===3?.03:.042,0));
+  finger(.046,.08,.038,.6);
+  let dir=1;
+  return {g,side:d=>dir=d,curl:k=>joints.forEach(([a,b],i)=>{const m=i===4?.5:1;a.rotation.y=dir*k*1.2*m;b.rotation.y=dir*k*1.4*m;})};
+}
 const hands=[0,1].map(i=>{
   const c=renderer.xr.getController(i); rig.add(c);
-  c.add(new T.Mesh(new T.SphereGeometry(.035,12,8),mat(0xd9a074)));
-  const h={c,pos:V(0,0,0),vel:V(0,0,0),it:null,pad:null,side:''};
-  c.addEventListener('connected',e=>{h.pad=e.data.gamepad;h.side=e.data.handedness;});
+  const model=makeHand(); c.add(model.g);
+  const h={c,pos:V(0,0,0),vel:V(0,0,0),it:null,pad:null,side:'',model};
+  c.addEventListener('connected',e=>{h.pad=e.data.gamepad;h.side=e.data.handedness;model.side(h.side==='left'?-1:1);});
   c.addEventListener('squeezestart',()=>grab(h)); c.addEventListener('squeezeend',()=>drop(h));
   c.addEventListener('selectstart',()=>grab(h)); c.addEventListener('selectend',()=>drop(h));
   return h;
@@ -98,7 +114,7 @@ function grab(h){
   const p=h.c.getWorldPosition(V(0,0,0));
   let best=null,d=.18;
   for(const it of items){const k=it.o.position.distanceTo(p);if(!it.held&&k<d){best=it;d=k;}}
-  if(!best&&p.y<ground(p.x,p.z)+.1&&ground(p.x,p.z)>-.3&&Math.hypot(p.x,p.z)>3.6){
+  if(!best&&p.y<ground(p.x,p.z)+.35&&ground(p.x,p.z)>-.3&&Math.hypot(p.x,p.z)>3.6){
     reshape(p,-.1);
     best=item(add(new T.IcosahedronGeometry(.09,2),mat(0xd9bd80),p.x,p.y,p.z),'sand');
     best.wob=V(0,0,0); best.wv=V(0,0,0);
@@ -129,6 +145,7 @@ renderer.setAnimationLoop(ms=>{
   for(const h of hands){
     const p=h.c.getWorldPosition(V(0,0,0));
     h.vel.lerp(p.clone().sub(h.pos).divideScalar(dt),.4); h.pos.copy(p);
+    if(h.pad){const b=h.pad.buttons;h.model.curl(Math.max(b[0]?b[0].value:0,b[1]?b[1].value:0));}
     const a=h.pad&&h.pad.axes; if(!a)continue;
     const x=a[2]||0,y=a[3]||0;
     if(h.side==='left'&&Math.hypot(x,y)>.15){
