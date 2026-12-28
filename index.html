@@ -99,7 +99,7 @@ function reshape(p,amount,tint){
   for(let iz=z0;iz<=z1;iz++)for(let ix=x0;ix<=x1;ix++){
     const i=iz*(N+1)+ix,k=Math.hypot(ix*D-S/2-p.x,iz*D-S/2-p.z)/R;
     if(k>=1)continue;
-    const f=1-k*k; H[i]+=amount*f;
+    const f=1-k*k; H[i]+=amount*f; if(shoreQ(ix*D-S/2,iz*D-S/2)<.97){if(amount>0)WD[i]=Math.max(0,WD[i]-amount*f);wetCells.add(i);}
     for(let c=i*3;c<i*3+3;c++)Col[c]=amount<0?Col[c]*(1-.3*f):Col[c]+((tint?tint[c-i*3]:Col0[c])-Col[c])*f;
   }
   for(const c of chunks)if(x1+1>=c.x&&x0-1<=c.x+C&&z1+1>=c.z&&z0-1<=c.z+C)fill(c);
@@ -131,18 +131,30 @@ function jiggle(it,dt,t){
 }
 
 // Water
-const water=new T.ShaderMaterial({transparent:true,uniforms:{t:{value:0},light:{value:1},dir:{value:new T.Vector3(0,1,0)},sky:{value:new T.Color()}},
-vertexShader:`uniform float t;varying vec3 w;void main(){vec3 p=position;
-p.y+=sin(p.x*1.3+t)*.025+sin(p.z*1.7+t*1.3)*.025;w=p;
+const water=new T.ShaderMaterial({transparent:true,uniforms:{t:{value:0},light:{value:1},dir:{value:new T.Vector3(0,1,0)},sky:{value:new T.Color()},pc:{value:new T.Vector2()}},
+vertexShader:`uniform float t;varying vec3 w;varying vec2 g;
+#ifdef PATCH
+attribute vec3 rip;
+#endif
+void main(){vec3 p=position;vec3 m=(modelMatrix*vec4(p,1.)).xyz;g=vec2(0.);
+p.y+=sin(m.x*1.3+t)*.025+sin(m.z*1.7+t*1.3)*.025;
+#ifdef PATCH
+p.y+=rip.x;g=rip.yz;
+#endif
+w=(modelMatrix*vec4(p,1.)).xyz;
 gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
-fragmentShader:`uniform float t,light;uniform vec3 dir,sky;varying vec3 w;void main(){float a=atan(w.z,w.x),R=28.*(1.+.18*sin(2.*a+${seed[0].toFixed(4)})+.12*sin(3.*a+${seed[1].toFixed(4)})+.07*sin(5.*a+${seed[2].toFixed(4)}));float r=9.+(length(w.xz)-R);
+fragmentShader:`uniform float t,light;uniform vec3 dir,sky;uniform vec2 pc;varying vec3 w;varying vec2 g;void main(){float a=atan(w.z,w.x),R=28.*(1.+.18*sin(2.*a+${seed[0].toFixed(4)})+.12*sin(3.*a+${seed[1].toFixed(4)})+.07*sin(5.*a+${seed[2].toFixed(4)}));float r=9.+(length(w.xz)-R);if(length(w.xz)<R*.97)discard;
+#ifndef PATCH
+if(max(abs(w.x-pc.x),abs(w.z-pc.y))<5.)discard;
+#endif
+
 vec3 c=mix(vec3(.2,.8,.75),vec3(.02,.3,.55),smoothstep(9.,18.,r));
 float foam=smoothstep(.8,1.,sin(r*7.+t*2.+sin(w.x*2.)))*(1.-smoothstep(9.,10.5,r));
 float glint=pow(max(0.,sin(w.x*4.+t)*sin(w.z*3.-t)),8.);
 vec3 n=normalize(vec3(sin(w.x*3.+t)*.08+sin(w.z*7.-t*2.)*.04,1.,sin(w.z*4.+t*1.4)*.08+sin(w.x*9.+t)*.04));
-vec3 e=normalize(cameraPosition-w);float fr=pow(1.-max(dot(n,e),0.),4.);
+n=normalize(n+vec3(-g.x,0.,-g.y));vec3 e=normalize(cameraPosition-w);float fr=pow(1.-max(dot(n,e),0.),4.);
 float spec=pow(max(dot(reflect(-dir,n),e),0.),120.)*step(0.,dir.y);
-gl_FragColor=vec4(mix((c+foam*.6)*light,sky,fr*.8)+vec3(1.,.9,.7)*spec+glint*.1*light,mix(.75,1.,smoothstep(10.,16.,r)));}`});
+c+=clamp((g.x+g.y)*.35,-.12,.25);gl_FragColor=vec4(mix((c+foam*.6)*light,sky,fr*.8)+vec3(1.,.9,.7)*spec+glint*.1*light,mix(.75,1.,smoothstep(10.,16.,r)));}`});
 const wg=new T.PlaneGeometry(240,240,240,240); wg.rotateX(-Math.PI/2);
 const sea=add(wg,water,0,0,0);
 
@@ -331,8 +343,9 @@ function rigid(it,dt){
     const was=o.position.y;v.y-=9.8*h;o.position.addScaledVector(v,h);
     const sp=w.length();if(sp>.001)o.quaternion.premultiply(new T.Quaternion().setFromAxisAngle(w.clone().divideScalar(sp),sp*h));
     const g=ground(o.position.x,o.position.z),flat=Math.hypot(v.x,v.z);
-    if(g<0&&o.position.y<0){
-      if(it.type==='stone'&&was>=0&&flat>2.5&&-v.y<flat*.7){o.position.y=.01;v.y=-v.y*.65;v.x*=.85;v.z*=.85;}
+    const lvl=waterAt(o.position.x,o.position.z);
+    if(o.position.y<lvl){
+      if(it.type==='stone'&&was>=lvl&&flat>2.5&&-v.y<flat*.7){o.position.y=lvl+.01;poke(o.position.x,o.position.z,-.05);v.y=-v.y*.65;v.x*=.85;v.z*=.85;}
       else{v.multiplyScalar(1-4*h);w.multiplyScalar(1-3*h);v.y+=(it.type==='wood'?13:4)*h;}
     }
     collide(o,v,it.r*.7);
@@ -446,17 +459,18 @@ function chop(it,p,vel,speed){
 const DN=300,dp=new Float32Array(DN*3).fill(-9),dv=[...Array(DN)].map(()=>V(0,0,0)),dg=new T.BufferGeometry();
 dg.setAttribute('position',new T.BufferAttribute(dp,3));
 const drops=new T.Points(dg,new T.PointsMaterial({color:0xe8ffff,size:.035}));drops.frustumCulled=false;scene.add(drops);
-let di=0;
-function splash(p,power){
+let di=0;const db=new Float32Array(DN);
+function splash(p,power,lvl=0){
   snd('splash',p,power*.8);douse(p,.3);
   for(let i=0,n=Math.min(90,6+power*40|0);i<n;i++){const k=di++%DN,a=rnd(0,7),r=rnd(.2,.8)*Math.sqrt(power);
-    dp.set([p.x+Math.cos(a)*.04,.02,p.z+Math.sin(a)*.04],k*3);dv[k].set(Math.cos(a)*r,rnd(.6,2)*Math.sqrt(power),Math.sin(a)*r);}
+    db[k]=lvl;dp.set([p.x+Math.cos(a)*.04,lvl+.02,p.z+Math.sin(a)*.04],k*3);dv[k].set(Math.cos(a)*r,rnd(.6,2)*Math.sqrt(power),Math.sin(a)*r);}
 }
-function dip(thing,p,power){const wet=p.y<.02&&ground(p.x,p.z)<0;if(wet&&!thing.wet&&power>.04)splash(p,Math.min(2,power));thing.wet=wet;}
+function dip(thing,p,power){const lvl=waterAt(p.x,p.z),wet=p.y<lvl+.02;if(wet&&!thing.wet&&power>.04){splash(p,Math.min(2,power),lvl);poke(p.x,p.z,-.03*Math.min(2,power+.3));}thing.wet=wet;}
 function water2(dt){
+  for(const h of hands){const v=Math.hypot(h.vel.x,h.vel.z);if(h.pos.y<sea.position.y+.05&&v>.1)poke(h.pos.x,h.pos.z,-Math.min(.012,v*.008));}
   for(const h of hands){dip(h,h.pos,.1+h.vel.length()*.3);if(h.it&&h.it.type!=='grass')dip(h.it,h.it.o.getWorldPosition(V(0,0,0)),.1+h.vel.length()*.4);}
   for(const it of items)if(!it.held&&!it.anchor&&!it.fixed&&it.type!=='grass')dip(it,it.o.position,it.v.length()*(it.type==='wood'?it.r*3:.25));
-  for(let k=0;k<DN;k++){if(dp[k*3+1]<-1)continue;dv[k].y-=7*dt;dp[k*3]+=dv[k].x*dt;dp[k*3+1]+=dv[k].y*dt;dp[k*3+2]+=dv[k].z*dt;if(dp[k*3+1]<0)dp[k*3+1]=-9;}
+  for(let k=0;k<DN;k++){if(dp[k*3+1]<-1)continue;dv[k].y-=7*dt;dp[k*3]+=dv[k].x*dt;dp[k*3+1]+=dv[k].y*dt;dp[k*3+2]+=dv[k].z*dt;if(dp[k*3+1]<db[k])dp[k*3+1]=-9;}
   dg.attributes.position.needsUpdate=true;
 }
 function solidHand(h){
@@ -564,7 +578,7 @@ function firework(dt){
       for(const h of hands)if(!h.it&&h.pos.distanceTo(f.p)<.5)f.f+=h.vel.length()*dt*.4; // fanning
       f.f=Math.min(1,f.f+dt*.04);}
     f.fuel-=dt;
-    if(f.p.y<.03&&ground(f.p.x,f.p.z)<0)f.dead=true;
+    if(f.p.y<waterAt(f.p.x,f.p.z)+.03)f.dead=true;
     if(f.fuel<=0)f.dead=true;
     if(Math.random()<f.f*dt*45)spark(f.p,1,f.f>.9?2:1);
     
@@ -642,6 +656,67 @@ function weather(t,dt,head){
   env.wetLine.value=Math.max(sea.position.y+.04,env.wetLine.value-dt*.012);
   crowns.forEach((c,i)=>{c.rotation.z=Math.sin(t*1.1+i)*.05*gust;c.rotation.x=Math.sin(t*.8+i*2)*.035*gust;});
 }
+// ripple grid that follows you
+const RG=100,RC=.1,RV=RG+1;let ra=new Float32Array(RV*RV),rb=new Float32Array(RV*RV),ox=-50,oz=-50,acc=0,tick=0;
+const open=new Uint8Array(RV*RV),pg=new T.PlaneGeometry(10,10,RG,RG);pg.rotateX(-Math.PI/2);
+const rip=new Float32Array(RV*RV*3);pg.setAttribute('rip',new T.BufferAttribute(rip,3));
+const patch=new T.Mesh(pg,new T.ShaderMaterial({transparent:true,uniforms:water.uniforms,defines:{PATCH:1},vertexShader:water.vertexShader,fragmentShader:water.fragmentShader}));
+patch.frustumCulled=false;scene.add(patch);
+function poke(x,z,amt){
+  const i=Math.round(x/RC)-ox,j=Math.round(z/RC)-oz;
+  for(let dj=-2;dj<=2;dj++)for(let di=-2;di<=2;di++){const a=i+di,b=j+dj,f=1-(di*di+dj*dj)/8;
+    if(a>0&&b>0&&a<RG&&b<RG&&f>0)ra[b*RV+a]=Math.max(-.08,Math.min(.08,ra[b*RV+a]+amt*f));}
+}
+function ripples(dt,head){
+  const nx=Math.round(head.x/RC/5)*5-50,nz=Math.round(head.z/RC/5)*5-50;
+  if(nx!==ox||nz!==oz||tick++%40===0){
+    if(nx!==ox||nz!==oz){const dx=nx-ox,dz=nz-oz,move=src=>{const out=new Float32Array(RV*RV);for(let j=0;j<RV;j++)for(let i=0;i<RV;i++){const a=i+dx,b=j+dz;if(a>=0&&b>=0&&a<RV&&b<RV)out[j*RV+i]=src[b*RV+a];}return out;};ra=move(ra);rb=move(rb);ox=nx;oz=nz;}
+    for(let j=0;j<RV;j++)for(let i=0;i<RV;i++){const x=(ox+i)*RC,z=(oz+j)*RC;open[j*RV+i]=ground(x,z)<0&&!boulders.some(b=>Math.hypot(x-b.p.x,z-b.p.z)<b.r)?1:0;}
+    patch.position.set((ox+50)*RC,0,(oz+50)*RC);water.uniforms.pc.value.set(patch.position.x,patch.position.z);
+  }
+  for(acc=Math.min(acc+dt,.05);acc>=1/45;acc-=1/45){
+    for(let j=1;j<RG;j++)for(let i=1;i<RG;i++){const k=j*RV+i;if(!open[k]){rb[k]=0;continue;}
+      const c=ra[k],n=m=>open[m]?ra[m]:c;rb[k]=((n(k-1)+n(k+1)+n(k-RV)+n(k+RV))*.5-rb[k])*.985;}
+    [ra,rb]=[rb,ra];
+  }
+  patch.position.y=sea.position.y;
+  for(let j=1;j<RG;j++)for(let i=1;i<RG;i++){const k=j*RV+i,edge=Math.min(1,Math.min(i,j,RG-i,RG-j)/10);
+    rip[k*3]=ra[k]*edge;rip[k*3+1]=(ra[k+1]-ra[k-1])*edge/(2*RC);rip[k*3+2]=(ra[k+RV]-ra[k-RV])*edge/(2*RC);}
+  pg.attributes.rip.needsUpdate=true;
+}
+// water in dug holes and channels
+const WD=new Float32Array((N+1)**2),wetCells=new Set();
+const cellX=i=>(i%(N+1))*D-S/2,cellZ=i=>Math.floor(i/(N+1))*D-S/2,isSea=i=>shoreQ(cellX(i),cellZ(i))>=.97;
+function waterAt(x,z){
+  if(shoreQ(x,z)>=.97)return ground(x,z)<0?0:-9;
+  const i=clampi(z)*(N+1)+clampi(x);return WD[i]>.012?H[i]+WD[i]:-9;
+}
+const PM=4000,pv=new Float32Array(PM*18),pgeo=new T.BufferGeometry();pgeo.setAttribute('position',new T.BufferAttribute(pv,3));
+const pools=new T.Mesh(pgeo,new T.MeshPhongMaterial({color:0x2aa8a0,transparent:true,opacity:.7,shininess:120,specular:0x99bbcc,side:T.DoubleSide}));
+pools.frustumCulled=false;scene.add(pools);
+let flowT=0;
+function flow(dt){
+  if((flowT+=dt)<1/20)return;const step=flowT;flowT=0;
+  const sl=Math.max(0,sea.position.y);let count=0;
+  for(const i of wetCells){
+    if(H[i]<0)WD[i]+=Math.max(0,Math.min(-H[i]-WD[i],.012*step)); // seeps up through the sand
+    WD[i]=Math.max(0,WD[i]+env.rain.value*.004*step-(H[i]>0?.002*step:0));
+    for(const n of [i-1,i+1,i-N-1,i+N+1]){
+      if(isSea(n)){if(H[n]<sl){const diff=sl-H[i]-WD[i];if(diff>0)WD[i]+=diff*.2;else if(H[n]<H[i]+WD[i])WD[i]=Math.max(0,WD[i]+diff*.2);}continue;}
+      const diff=H[i]+WD[i]-H[n]-WD[n];if(diff<=0||WD[i]<=0)continue;
+      const f=Math.min(WD[i],diff)*.22;WD[i]-=f;WD[n]+=f;if(f>.001)wetCells.add(n);
+    }
+    }
+  for(const i of wetCells){ // draw after moving, blending levels at shared corners
+    if(WD[i]>.012&&count<PM){
+      const x=cellX(i),z=cellZ(i),h=D*.5;
+      const c=(sx,sz)=>{let sum=0,n=0;for(const j of [i,i+sx,i+sz*(N+1),i+sx+sz*(N+1)])if(WD[j]>.012){sum+=H[j]+WD[j];n++;}else if(isSea(j)&&H[j]<0){sum+=sea.position.y;n++;}return sum/n;};
+      const a=c(-1,-1),b=c(-1,1),d=c(1,1),e=c(1,-1);
+      pv.set([x-h,a,z-h,x-h,b,z+h,x+h,d,z+h,x-h,a,z-h,x+h,d,z+h,x+h,e,z-h],count++*18);
+    }
+  }
+  pgeo.setDrawRange(0,count*6);pgeo.attributes.position.needsUpdate=true;pgeo.computeVertexNormals();
+}
 function woodwork(dt){
   cool-=dt;
   for(const h of hands){
@@ -704,7 +779,7 @@ function physics(it,dt){
   } else if(it.type==='stone')o.rotation.y+=flat*dt*4;
 }
 
-scene.traverse(o=>{if(o.isMesh&&o!==sky&&o!==sea&&o!==moon&&!o.isInstancedMesh){o.castShadow=o.receiveShadow=true;}});
+scene.traverse(o=>{if(o.isMesh&&o!==sky&&o!==sea&&o!==moon&&!o.material.isShaderMaterial&&!o.isInstancedMesh){o.castShadow=o.receiveShadow=true;}});
 let last=0,turned=false;
 renderer.setAnimationLoop(ms=>{
   const t=ms/1000,dt=Math.min(.03,t-last)||.016; last=t;
@@ -736,7 +811,7 @@ renderer.setAnimationLoop(ms=>{
     } else if(!it.fixed)physics(it,dt);
     if(it.type==='sand'&&items.includes(it)){if(!it.dirt)jiggle(it,dt,t);push(it);}
   }
-  for(const h of hands)solidHand(h); water2(dt); woodwork(dt); firework(dt); flies(t); skyU.time.value=t; wind.t.value=t; wind.h0.value.copy(hands[0].pos); wind.h1.value.copy(hands[1].pos);
+  for(const h of hands)solidHand(h); water2(dt); woodwork(dt); ripples(dt,camera.getWorldPosition(V(0,0,0))); flow(dt); firework(dt); flies(t); skyU.time.value=t; wind.t.value=t; wind.h0.value.copy(hands[0].pos); wind.h1.value.copy(hands[1].pos);
   life(t,dt,head); weather(t,dt,head);
   moon.position.copy(skyU.dir.value).multiplyScalar(-92).add(head); moon.lookAt(head); sun.target.position.set(head.x,0,head.z);
   listen(head); ambient(); sky.position.copy(head); stars.position.copy(head);
