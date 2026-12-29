@@ -156,7 +156,7 @@ float glint=pow(max(0.,sin(w.x*4.+t)*sin(w.z*3.-t)),8.);
 vec3 n=normalize(vec3(sin(w.x*3.+t)*.08+sin(w.z*7.-t*2.)*.04,1.,sin(w.z*4.+t*1.4)*.08+sin(w.x*9.+t)*.04));
 n=normalize(n+vec3(-g.x,0.,-g.y));vec3 e=normalize(cameraPosition-w);float fr=pow(1.-max(dot(n,e),0.),4.);
 float spec=pow(max(dot(reflect(-dir,n),e),0.),120.)*step(0.,dir.y);
-c+=clamp((g.x+g.y)*.35,-.12,.25);gl_FragColor=vec4(mix((c+foam*.6)*light,sky,fr*.8)+vec3(1.,.9,.7)*spec+glint*.1*light,mix(.75,1.,smoothstep(10.,16.,r)));}`});
+c+=clamp((g.x+g.y)*.35,-.12,.25);gl_FragColor=vec4(mix((c+foam*.6)*light,sky,fr*.6)+vec3(1.,.9,.7)*spec+glint*.1*light,mix(.5,1.,smoothstep(10.,18.,r)));}`});
 const wg=new T.PlaneGeometry(240,240,240,240); wg.rotateX(-Math.PI/2);
 const sea=add(wg,water,0,0,0);
 
@@ -638,7 +638,8 @@ const crabs=[...Array(12)].map(()=>{const g=new T.Group(),red=mat(0xc4512c),body
   for(let i=0;i<8;i++){const l=new T.Mesh(new T.BoxGeometry(.06,.012,.012),red);l.position.set(i<4?-.07:.07,-.01,(i%4-1.5)*.028);l.rotation.z=i<4?.5:-.5;g.add(l);}
   const [x,z]=spot(.86,.95);g.position.set(x,0,z);scene.add(g);return {g,a:rnd(0,7)};});
 const fishGeo=new T.ConeGeometry(.04,.22,5);fishGeo.rotateX(Math.PI/2);
-const fish=[...Array(14)].map(()=>{const m=add(fishGeo,mat(0xff9a3c),0,-.2,0);m.scale.x=.4;const t=rnd(0,7);return {m,t,r:rnd(1.02,1.1)*coast(t),s:rnd(.01,.03),flee:0};});
+const fish=[...Array(28)].map((_,i)=>{const m=add(fishGeo,mat(0xff9a3c),0,-.2,0);m.scale.x=.4;
+  const school=i%4,t=1.57+school*1.57+rnd(-.05,.05);return {m,t,home:t,r:rnd(1.025,1.075)*coast(t),s:rnd(.008,.016),flee:0};});
 const wing=new T.BufferGeometry();wing.setAttribute('position',new T.Float32BufferAttribute([0,0,-.1,.6,0,0,0,0,.12],3));wing.computeVertexNormals();
 const birds=[...Array(6)].map((_,i)=>{const g=new T.Group(),m=new T.MeshBasicMaterial({color:0xf4f4f4,side:T.DoubleSide});const l=new T.Mesh(wing,m),r=new T.Mesh(wing,m);r.scale.x=-1;g.add(l,r);scene.add(g);return {g,l,r,p:i*1.1,R:rnd(12,30),y:rnd(7,12)};});
 function smoothGround(x,z){ // blend the four nearest grid points
@@ -715,7 +716,9 @@ function life(t,dt,head){
     const want=smoothGround(p.x,p.z)+.035+Math.abs(Math.sin(t*14))*.008*speed;p.y+=(want-p.y)*Math.min(1,dt*12);c.g.rotation.y=-c.a;}
   for(const f of fish){if(hands.some(h=>h.pos.y<.2&&h.pos.distanceTo(f.m.position)<.8))f.flee=1.5;
     f.flee=Math.max(0,f.flee-dt);f.t+=f.s*dt*(f.flee?8:1);
-    f.m.position.set(Math.cos(f.t)*f.r,-.15+Math.sin(t+f.r)*.04,Math.sin(f.t)*f.r);f.m.rotation.y=-f.t+Math.sin(t*9+f.r)*.25;}
+    if(Math.abs(f.t-f.home)>.12){f.s=-f.s;f.t=f.home+Math.sign(f.t-f.home)*.12;} // stay with the school
+    const fx=Math.cos(f.t)*f.r,fz=Math.sin(f.t)*f.r;
+    f.m.position.set(fx,Math.min(-.09,Math.max(ground(fx,fz)+.06,-.16))+Math.sin(t+f.r)*.015,fz);f.m.rotation.y=-f.t+(f.s<0?Math.PI:0)+Math.sin(t*9+f.r)*.15;}
   for(const b of birds){const a=t*.12+b.p;b.g.visible=skyU.dir.value.y>0&&env.rain.value<.5;b.g.position.set(Math.cos(a)*b.R,b.y,Math.sin(a)*b.R);b.g.rotation.y=-a;
     b.l.rotation.z=Math.sin(t*6+b.p)*.5;b.r.rotation.z=-b.l.rotation.z;}
 }
