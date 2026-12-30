@@ -1082,11 +1082,21 @@ mpPanel.style.cssText =
 
 mpPanel.innerHTML = `
   <h2 style="margin:0 0 12px">Island Multiplayer</h2>
-  <button id="mpCreate">Create Lobby</button>
+
+  <button id="mpCreate" style="padding:10px 16px;margin:4px">
+    Create Lobby
+  </button>
+
   <div style="margin:12px 0">or join a lobby</div>
-  <input id="mpJoinCode" maxlength="6" placeholder="6-character code"
-    style="width:150px;padding:8px;text-transform:uppercase">
-  <button id="mpJoin">Join</button>
+
+  <div style="display:flex;gap:6px;justify-content:center">
+    <input id="mpJoinCode" maxlength="6" placeholder="Lobby code"
+      style="width:125px;padding:10px;text-transform:uppercase;box-sizing:border-box">
+    <button id="mpJoin" style="padding:10px 16px">
+      Join
+    </button>
+  </div>
+
   <h2 id="mpCode" style="letter-spacing:5px;margin:14px 0"></h2>
   <div id="mpStatus">Not connected</div>
 `;
