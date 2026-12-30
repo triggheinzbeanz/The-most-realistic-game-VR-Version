@@ -1043,13 +1043,55 @@ renderer.setAnimationLoop(ms=>{
   life(t,dt,head); weather(t,dt,head);
   moon.position.copy(skyU.dir.value).multiplyScalar(-92).add(head); moon.lookAt(head); sun.target.position.set(head.x,0,head.z);
   listen(head); ambient(); sky.position.copy(head); stars.position.copy(head);
-  renderer.render(scene,camera);
+  // MULTIPLAYER: send player positions
+if (mpPeer && mpPeer.open && Date.now() - mpLastSend > 100) {
+  mpLastSend = Date.now();
+
+  const pos = rig.position;
+
+  const packet = {
+    type: 'position',
+    id: mpPeer.id,
+    x: pos.x,
+    y: pos.y,
+    z: pos.z,
+    rotationY: rig.rotation.y
+  };
+
+  for (const conn of mpConnections.values()) {
+    if (conn.open) conn.send(packet);
+  }
+}
+
+// MULTIPLAYER: send player positions
+if (mpPeer && mpPeer.open && Date.now() - mpLastSend > 100) {
+  mpLastSend = Date.now();
+
+  const pos = rig.position;
+
+  const packet = {
+    type: 'position',
+    id: mpPeer.id,
+    x: pos.x,
+    y: pos.y,
+    z: pos.z,
+    rotationY: rig.rotation.y
+  };
+
+  for (const conn of mpConnections.values()) {
+    if (conn.open) conn.send(packet);
+  }
+}
+
+renderer.render(scene,camera);
 });
 
 // MULTIPLAYER: lobby and host connection
 let mpPeer = null;
 let mpHost = false;
 const mpConnections = new Map();
+const mpRemotePlayers = new Map();
+let mpLastSend = 0;
 let mpLoading = null;
 
 function mpStatus(message) {
@@ -1074,30 +1116,33 @@ function mpLoadPeerJS() {
 }
 
 const mpPanel = document.createElement('div');
+mpPanel.id = 'mpPanel';
 mpPanel.style.cssText =
-  'position:fixed;top:16px;left:50%;transform:translateX(-50%);' +
-  'z-index:10000;background:#17251d;color:white;padding:16px;' +
+  'position:fixed!important;top:16px!important;left:50%!important;' +
+  'transform:translateX(-50%)!important;z-index:10000!important;' +
+  'background:#17251d;color:white;padding:16px;' +
   'border-radius:12px;text-align:center;font:16px sans-serif;' +
-  'width:280px;box-shadow:0 4px 18px #0008';
+  'width:280px;box-sizing:border-box;display:flex;' +
+  'flex-direction:column;align-items:stretch;gap:10px;' +
+  'box-shadow:0 4px 18px #0008;';
 
 mpPanel.innerHTML = `
-  <h2 style="margin:0 0 12px">Island Multiplayer</h2>
+  <h2 style="margin:0 0 8px">Island Multiplayer</h2>
 
-  <button id="mpCreate" style="padding:10px 16px;margin:4px">
+  <button id="mpCreate" style="position:static!important;transform:none!important;left:auto!important;right:auto!important;display:block!important;width:100%!important;max-width:100%;box-sizing:border-box;margin:0!important;padding:12px;align-self:stretch">
     Create Lobby
   </button>
 
-  <div style="margin:12px 0">or join a lobby</div>
+  <div style="margin:4px 0">or join a lobby</div>
 
-  <div style="display:flex;gap:6px;justify-content:center">
-    <input id="mpJoinCode" maxlength="6" placeholder="Lobby code"
-      style="width:125px;padding:10px;text-transform:uppercase;box-sizing:border-box">
-    <button id="mpJoin" style="padding:10px 16px">
-      Join
-    </button>
-  </div>
+  <input id="mpJoinCode" maxlength="6" placeholder="6-character code"
+    style="position:static!important;display:block;width:100%;box-sizing:border-box;padding:12px;text-transform:uppercase">
 
-  <h2 id="mpCode" style="letter-spacing:5px;margin:14px 0"></h2>
+  <button id="mpJoin" style="position:static!important;transform:none!important;left:auto!important;right:auto!important;display:block!important;width:100%!important;max-width:100%;box-sizing:border-box;margin:0!important;padding:12px;align-self:stretch">
+    Join Lobby
+  </button>
+
+  <h2 id="mpCode" style="letter-spacing:5px;margin:8px 0"></h2>
   <div id="mpStatus">Not connected</div>
 `;
 
@@ -1106,13 +1151,57 @@ document.body.appendChild(mpPanel);
 function mpTrack(conn) {
   mpConnections.set(conn.peer, conn);
 
-  conn.on('open', () => {
-    mpStatus('Player connected! Players: ' + mpConnections.size);
+mpTrack(conn);
+
+  conn.on('data', data => {
+    if (data.type !== 'position') return;
+
+    // Host relays each player's position to everyone.
+    if (mpHost) {
+      for (const other of mpConnections.values()) {
+        if (other.open) other.send(data);
+      }
+    }
+
+    if (data.id === mpPeer.id) return;
+
+    let avatar = mpRemotePlayers.get(data.id);
+
+    if (!avatar) {
+      const orb = new T.Mesh(
+        new T.SphereGeometry(.3, 16, 12),
+        new T.MeshStandardMaterial({
+          color: 0x35d9ff,
+          emissive: 0x087799
+        })
+      );
+
+      scene.add(orb);
+      avatar = orb;
+      mpRemotePlayers.set(data.id, avatar);
+    }
+
+    avatar.position.set(
+      data.x,
+      data.y + 1.4,
+      data.z
+    );
+
+    avatar.rotation.y = data.rotationY;
   });
 
   conn.on('close', () => {
     mpConnections.delete(conn.peer);
-    mpStatus('Player left. Players: ' + mpConnections.size);
+
+    const avatar = mpRemotePlayers.get(conn.peer);
+    if (avatar) {
+      scene.remove(avatar);
+      avatar.geometry.dispose();
+      avatar.material.dispose();
+      mpRemotePlayers.delete(conn.peer);
+    }
+
+    mpStatus('Player disconnected.');
   });
 
   conn.on('error', err => {
