@@ -1151,12 +1151,15 @@ document.body.appendChild(mpPanel);
 function mpTrack(conn) {
   mpConnections.set(conn.peer, conn);
 
-mpTrack(conn);
+  conn.on('open', () => {
+    mpStatus(mpHost
+      ? 'Player connected! Players: ' + mpConnections.size
+      : 'Connected to the host!');
+  });
 
   conn.on('data', data => {
     if (data.type !== 'position') return;
 
-    // Host relays each player's position to everyone.
     if (mpHost) {
       for (const other of mpConnections.values()) {
         if (other.open) other.send(data);
@@ -1181,12 +1184,7 @@ mpTrack(conn);
       mpRemotePlayers.set(data.id, avatar);
     }
 
-    avatar.position.set(
-      data.x,
-      data.y + 1.4,
-      data.z
-    );
-
+    avatar.position.set(data.x, data.y + 1.4, data.z);
     avatar.rotation.y = data.rotationY;
   });
 
@@ -1262,25 +1260,16 @@ document.getElementById('mpJoin').onclick = async () => {
     mpHost = false;
 
     mpPeer.on('open', () => {
-      const conn = mpPeer.connect('isle-' + code, {
-        reliable: true
-      });
+const conn = mpPeer.connect('isle-' + code, {
+  reliable: true
+});
 
-      conn.on('open', () => {
-        mpStatus('Connected to the host!');
-      });
+mpTrack(conn);
 
-      conn.on('error', err => {
-        mpStatus('Connection failed.');
-        console.error(err);
-      });
-    });
-
-    mpPeer.on('error', err => {
-      mpStatus('Connection error: ' + err.type);
-      console.error(err);
-    });
-
+conn.on('error', err => {
+  mpStatus('Connection failed.');
+  console.error(err);
+});
   } catch (err) {
     mpStatus(err.message);
   }
