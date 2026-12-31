@@ -13,6 +13,24 @@
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/utils/SkeletonUtils.js"></script>
 <script>
 const T=THREE, V=(x,y,z)=>new T.Vector3(x,y,z), rnd=(a,b)=>a+Math.random()*(b-a);
+
+const urlParams = new URLSearchParams(location.search);
+const worldSeed = Number(urlParams.get('worldSeed')) || Math.floor(Math.random()*2147483647);
+
+let worldState = worldSeed >>> 0;
+function worldRnd(a,b){
+  worldState = (worldState * 1664525 + 1013904223) >>> 0;
+  return a + (worldState / 4294967296) * (b-a);
+}
+
+function reloadWithWorldSeed(seed, lobbyCode, role){
+  const url = new URL(location.href);
+  url.searchParams.set('worldSeed', seed);
+  url.searchParams.set('lobby', lobbyCode);
+  url.searchParams.set('role', role);
+  location.href = url.toString();
+}
+
 const renderer=new T.WebGLRenderer({antialias:true});
 renderer.setSize(innerWidth,innerHeight); renderer.xr.enabled=true;
 document.body.appendChild(renderer.domElement);
@@ -66,7 +84,7 @@ const tex={};for(const k in TX){const t=tex[k]=new T.Texture();t.wrapS=t.wrapT=T
   if(typeof Image!=='undefined'){const i=new Image();i.onload=()=>{t.image=i;t.needsUpdate=true;};i.src=TX[k];}}
 // Island: one height map, drawn in chunks
 const N=360,S=84,D=S/N,C=45,H=new Float32Array((N+1)**2),Col=new Float32Array((N+1)**2*3),Col0=new Float32Array((N+1)**2*3);
-const seed=[0,1,2,3,4].map(()=>rnd(0,100));
+const seed=[0,1,2,3,4].map(()=>worldRnd(0,100));
 const coast=a=>28*(1+.18*Math.sin(2*a+seed[0])+.12*Math.sin(3*a+seed[1])+.07*Math.sin(5*a+seed[2]));
 const shoreQ=(x,z)=>Math.hypot(x,z)/coast(Math.atan2(z,x));
 const noise=(x,z)=>(x+=seed[3],z+=seed[4],Math.sin(x*.45+Math.sin(z*.31)*2)*Math.cos(z*.53+Math.sin(x*.27)*2));
@@ -76,7 +94,7 @@ const ground=(x,z)=>H[clampi(z)*(N+1)+clampi(x)];
 for(let iz=0;iz<=N;iz++)for(let ix=0;ix<=N;ix++){
   const x=ix*D-S/2,z=iz*D-S/2,i=iz*(N+1)+ix;
   H[i]=Math.max(-1.5,Math.min(.9,(1-shoreQ(x,z))*5))+noise(x*2,z*2)*.04+T.MathUtils.smoothstep(.82-shoreQ(x,z),0,.4)*(Math.max(0,noise(x*.3+7,z*.3))*2.8+noise(x*.9,z*.9)*.3+.2);
-  const c=new T.Color(grassAt(x,z)?0x5f7f34:0xe8cf95); c.offsetHSL(0,0,rnd(-.03,.03)); c.toArray(Col,i*3);
+  const c=new T.Color(grassAt(x,z)?0x5f7f34:0xe8cf95); c.offsetHSL(0,0,worldRnd(-.03,.03)); c.toArray(Col,i*3);
 }
 Col0.set(Col);
 const H0=H.slice(),Base=Col.slice();
@@ -163,14 +181,14 @@ const sea=add(wg,water,0,0,0);
 // Objects you can pick up
 const items=[];
 function item(o,type,fixed){const it={o,type,fixed,v:V(0,0,0),w:V(0,0,0),held:null};items.push(it);return it;}
-const spot=(a,b)=>{const t=rnd(0,7),q=rnd(a,b)*coast(t);return [Math.cos(t)*q,Math.sin(t)*q];};
+const spot=(a,b)=>{const t=worldRnd(0,7),q=worldRnd(a,b)*coast(t);return [Math.cos(t)*q,Math.sin(t)*q];};
 for(let i=0;i<220;i++){
-  const [x,z]=spot(.84,.98),o=add(new T.DodecahedronGeometry(rnd(.06,.11)),mat(0x777b80),x,ground(x,z)+.03,z);
+const [x,z]=spot(.84,.98),o=add(new T.DodecahedronGeometry(worldRnd(.06,.11)),mat(0x777b80),x,ground(x,z)+.03,z);
   o.scale.y=.4; item(o,'stone',true);
 }
 const boulders=[];
 for(let i=0;i<24;i++){
-  const [x,z]=spot(.9,1.05),r=rnd(.3,.9),o=add(new T.DodecahedronGeometry(r,1),mat(0x62666a),x,ground(x,z),z);
+const [x,z]=spot(.9,1.05),r=worldRnd(.3,.9),o=add(new T.DodecahedronGeometry(r,1),mat(0x62666a),x,ground(x,z),z);
   o.scale.y=.7; boulders.push({p:o.position,r:r*.92});
 }
 // Grass clumps that sway and part around your hands
@@ -193,9 +211,9 @@ grassMat.onBeforeCompile=sh=>{Object.assign(sh.uniforms,wind);
   vec4 mvPosition=modelViewMatrix*wp;gl_Position=projectionMatrix*mvPosition;`);};
 for(let cx=-32;cx<32;cx+=8)for(let cz=-32;cz<32;cz+=8){
   const list=[];
-  for(let i=0;i<450;i++){const x=cx+rnd(0,8),z=cz+rnd(0,8);if(!grassAt(x,z))continue;
-    const h=Math.max(.4,1.1+noise(x*2.5,z*2.5)*.7+rnd(-.3,.4));
-    for(let j=0;j<7;j++){const r=j*.9+rnd(0,.5);list.push({x:x+Math.sin(r)*.035,z:z+Math.cos(r)*.035,r,h:h*rnd(.75,1.2)});}}
+for(let i=0;i<450;i++){const x=cx+worldRnd(0,8),z=cz+worldRnd(0,8);if(!grassAt(x,z))continue;
+const h=Math.max(.4,1.1+noise(x*2.5,z*2.5)*.7+worldRnd(-.3,.4));
+    for(let j=0;j<7;j++){const r=j*.9+worldRnd(0,.5);list.push({x:x+Math.sin(r)*.035,z:z+Math.cos(r)*.035,r,h:h*worldRnd(.75,1.2)});}}
   if(!list.length)continue;
   const g=clump.clone(); g.boundingSphere=new T.Sphere(V(cx+4,2,cz+4),8);
   const m=new T.InstancedMesh(g,grassMat,list.length); scene.add(m);
@@ -206,9 +224,9 @@ const stem=t=>[0,Math.sin(t*2.4)*.55-t*t*.5,-t*2.2];
 // painted leaflets on a folded, arching strip
 const lc=document.createElement('canvas');lc.width=256;lc.height=512;const lx=lc.getContext('2d');
 for(let n=0;n<34;n++)for(const side of [-1,1]){
-  const y=505-n*13.8+rnd(-3,3),len=124*Math.min(1,.45+n/12)*(n>27?1-(n-27)/10:1),tipX=128+side*len,tipY=y-rnd(55,90);
-  const g=lx.createLinearGradient(128,y,tipX,tipY),h=rnd(84,102);
-  g.addColorStop(0,`hsl(${h},68%,${rnd(20,30)}%)`);g.addColorStop(1,`hsl(${h-14},72%,${rnd(44,60)}%)`);
+  const y=505-n*13.8+worldRnd(-3,3),len=124*Math.min(1,.45+n/12)*(n>27?1-(n-27)/10:1),tipX=128+side*len,tipY=y-worldRnd(55,90);
+  const g=lx.createLinearGradient(128,y,tipX,tipY),h=worldRnd(84,102);
+  g.addColorStop(0,`hsl(${h},68%,${worldRnd(20,30)}%)`);g.addColorStop(1,`hsl(${h-14},72%,${worldRnd(44,60)}%)`);
   lx.fillStyle=g;lx.beginPath();lx.moveTo(128,y+3);lx.quadraticCurveTo(128+side*len*.6,y-12,tipX,tipY);lx.quadraticCurveTo(128+side*len*.5,y-27,128,y-6);lx.fill();
 }
 lx.strokeStyle='#b9c25a';lx.lineWidth=5;lx.beginPath();lx.moveTo(128,512);lx.lineTo(128,30);lx.stroke();
@@ -227,13 +245,13 @@ const nutGeo=new T.SphereGeometry(.11,14,10),nutMat=new T.MeshPhongMaterial({map
   soilMat=new T.MeshPhongMaterial({map:tex.soil,normalMap:tex.soilN,normalScale:new T.Vector2(.35,.35),shininess:6,color:0xddd0c8});
 setTimeout(()=>{
   for(let n=0;n<18;n++){
-    const [x,z]=n?spot(.25,.82):[1,rig.position.z-2.5],H2=Math.round(rnd(52,80)),a=rnd(0,7),lean=rnd(7,20),cells=[];
+const [x,z]=n?spot(.25,.82):[1,rig.position.z-2.5],H2=Math.round(worldRnd(52,80)),a=worldRnd(0,7),lean=worldRnd(7,20),cells=[];
     for(let j=0;j<H2;j++){const r2=12-6*j/H2;for(let i=-3;i<=3;i++)for(let k=-3;k<=3;k++)if(i*i+k*k<=r2)cells.push([i,j,k]);}
     const y=ground(x,z)-.1,it=makeWood(cells,new T.Quaternion(),m=>V(x,y,z).add(m),true,[Math.cos(a)*lean,Math.sin(a)*lean,H2]);
     const top=new T.Group();top.position.copy(local(it,[0,H2-1,0]));it.o.add(top);it.crown=top;crowns.push(top);
     for(let i=0;i<14;i++){
       const f=new T.Mesh(frond,frondMat);f.customDepthMaterial=frondShadow;
-      f.rotation.set(i<6?rnd(.45,.9):rnd(-.2,.25),i*(i<6?1.05:.79)+rnd(-.2,.2),rnd(-.25,.25),'YXZ');f.scale.setScalar(rnd(.9,1.2));f.castShadow=true;top.add(f);
+f.rotation.set(i<6?worldRnd(.45,.9):worldRnd(-.2,.25),i*(i<6?1.05:.79)+worldRnd(-.2,.2),worldRnd(-.25,.25),'YXZ');f.scale.setScalar(worldRnd(.9,1.2));f.castShadow=true;top.add(f);
       const leaf=item(f,'frond',true);leaf.anchor=true;
     }
     for(let i=0;i<4;i++){const nut=new T.Mesh(nutGeo,nutMat);nut.position.set(Math.cos(i*1.7)*.17,-.16-(i%2)*.07,Math.sin(i*1.7)*.17);nut.scale.y=1.2;nut.castShadow=true;top.add(nut);}
@@ -638,14 +656,15 @@ float wet=max(1.-smoothstep(wetLine,wetLine+.05,wp.y),rain*.8);diffuseColor.rgb*
 `vec2 nm=mix(texture2D(sandN,wp.xz*.5).xy*2.-1.,(texture2D(grassN,wp.xz*.4).xy*2.-1.)*.3,smoothstep(-.03,.08,vColor.g-vColor.r));
 normal=normalize(normal+mat3(viewMatrix)*vec3(nm.x,0.,-nm.y)*.8);`);
 // crabs, fish, birds
+
 const crabs=[...Array(12)].map(()=>{const g=new T.Group(),red=mat(0xc4512c),body=new T.Mesh(new T.SphereGeometry(.06,10,6),red);body.scale.y=.45;g.add(body);
   for(let i=0;i<8;i++){const l=new T.Mesh(new T.BoxGeometry(.06,.012,.012),red);l.position.set(i<4?-.07:.07,-.01,(i%4-1.5)*.028);l.rotation.z=i<4?.5:-.5;g.add(l);}
-  const [x,z]=spot(.86,.95);g.position.set(x,0,z);scene.add(g);return {g,a:rnd(0,7)};});
+  const [x,z]=spot(.86,.95);g.position.set(x,0,z);scene.add(g);return {g,a:worldRnd(0,7)};});
 const fishGeo=new T.ConeGeometry(.04,.22,5);fishGeo.rotateX(Math.PI/2);
 const fish=[...Array(28)].map((_,i)=>{const m=add(fishGeo,mat(0xff9a3c),0,-.2,0);m.scale.x=.4;
-  const school=i%4,t=1.57+school*1.57+rnd(-.05,.05);return {m,t,home:t,r:rnd(1.025,1.075)*coast(t),s:rnd(.008,.016),flee:0};});
+  const school=i%4,t=1.57+school*1.57+worldRnd(-.05,.05);return {m,t,home:t,r:worldRnd(1.025,1.075)*coast(t),s:worldRnd(.008,.016),flee:0};});
 const wing=new T.BufferGeometry();wing.setAttribute('position',new T.Float32BufferAttribute([0,0,-.1,.6,0,0,0,0,.12],3));wing.computeVertexNormals();
-const birds=[...Array(6)].map((_,i)=>{const g=new T.Group(),m=new T.MeshBasicMaterial({color:0xf4f4f4,side:T.DoubleSide});const l=new T.Mesh(wing,m),r=new T.Mesh(wing,m);r.scale.x=-1;g.add(l,r);scene.add(g);return {g,l,r,p:i*1.1,R:rnd(12,30),y:rnd(7,12)};});
+const birds=[...Array(6)].map((_,i)=>{const g=new T.Group(),m=new T.MeshBasicMaterial({color:0xf4f4f4,side:T.DoubleSide});const l=new T.Mesh(wing,m),r=new T.Mesh(wing,m);r.scale.x=-1;g.add(l,r);scene.add(g);return {g,l,r,p:i*1.1,R:worldRnd(12,30),y:worldRnd(7,12)};});
 function smoothGround(x,z){ // blend the four nearest grid points
   const u=(x+S/2)/D,v=(z+S/2)/D,i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j,h=(i,j)=>H[j*(N+1)+i];
   return (h(i,j)*(1-a)+h(i+1,j)*a)*(1-b)+(h(i,j+1)*(1-a)+h(i+1,j+1)*a)*b;
@@ -1151,14 +1170,38 @@ document.body.appendChild(mpPanel);
 function mpTrack(conn) {
   mpConnections.set(conn.peer, conn);
 
-  conn.on('open', () => {
-    mpStatus(mpHost
-      ? 'Player connected! Players: ' + mpConnections.size
-      : 'Connected to the host!');
-  });
+conn.on('open', () => {
+  mpStatus(mpHost
+    ? 'Player connected! Players: ' + mpConnections.size
+    : 'Connected to the host!');
 
-  conn.on('data', data => {
-    if (data.type !== 'position') return;
+  if (mpHost) {
+    conn.send({
+      type: 'worldSeed',
+      seed: worldSeed
+    });
+  }
+});
+
+conn.on('data', data => {
+  if (data.type === 'worldSeed' && !mpHost) {
+    const currentSeed = Number(
+      new URLSearchParams(location.search).get('worldSeed')
+    );
+
+    if (currentSeed !== data.seed) {
+      reloadWithWorldSeed(
+        data.seed,
+        new URLSearchParams(location.search).get('lobby') ||
+        document.getElementById('mpJoinCode').value.trim().toUpperCase(),
+        'guest'
+      );
+    }
+
+    return;
+  }
+
+  if (data.type !== 'position') return;
 
     if (mpHost) {
       for (const other of mpConnections.values()) {
@@ -1214,9 +1257,20 @@ document.getElementById('mpCreate').onclick = async () => {
     if (mpPeer) mpPeer.destroy();
 
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    const code = Array.from({length: 6}, () =>
+    const params = new URLSearchParams(location.search);
+const resumed = params.get('role') === 'host' && params.get('lobby');
+
+const code = resumed
+  ? params.get('lobby')
+  : Array.from({length: 6}, () =>
       chars[Math.floor(Math.random() * chars.length)]
     ).join('');
+
+if (!resumed) {
+  const seed = Math.floor(Math.random() * 2147483647);
+  reloadWithWorldSeed(seed, code, 'host');
+  return;
+}
 
     mpStatus('Creating lobby...');
     document.getElementById('mpCode').textContent = code;
@@ -1282,6 +1336,23 @@ conn.on('error', err => {
     mpStatus(err.message);
   }
 };
+
+const startupParams = new URLSearchParams(location.search);
+const startupRole = startupParams.get('role');
+const startupLobby = startupParams.get('lobby');
+
+if (startupRole === 'host') {
+  document.getElementById('mpCreate').click();
+}
+
+if (startupRole === 'guest' && startupLobby) {
+  document.getElementById('mpJoinCode').value = startupLobby;
+  document.getElementById('mpJoin').click();
+}
+
+if (startupParams.get('role') === 'host') {
+  document.getElementById('mpCreate').click();
+}
 
 const go=document.getElementById('go');
 go.onclick=async()=>{
