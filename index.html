@@ -316,7 +316,9 @@ function grab(h){
     reshape(p,-.16);
     best=makeSand(p);
   }
-  if(best){buzz(h,.35,40);if(best.type==='sand')snd('crunch',h.pos,.7);h.it=best;best.held=h;best.fixed=false;best.still=0;if(best.type==='stone'){const d=h.side==='left'?-1:1;h.model.g.attach(best.o);best.o.position.set(-d*.03,0,.025);best.o.rotation.set(0,0,Math.PI/2);}
+  if(best){
+  best.remoteControlled=false;
+  buzz(h,.35,40);if(best.type==='sand')snd('crunch',h.pos,.7);h.it=best;best.held=h;best.fixed=false;best.still=0;if(best.type==='stone'){const d=h.side==='left'?-1:1;h.model.g.attach(best.o);best.o.position.set(-d*.03,0,.025);best.o.rotation.set(0,0,Math.PI/2);}
     if(best.type==='wood')h.model.g.attach(best.o);
     if(best.sharp)holdShard(h,best);
     if(best.type==='fish'||best.type==='slice'){h.model.g.attach(best.o);best.o.position.set((h.side==='left'?1:-1)*.03,0,0);}}
@@ -335,11 +337,11 @@ function drop(h){
   it.held=null;
   h.it=null;
 
-  if(it.type==='stone')mpSendObjectState(it,false);
+  if(it.type==='stone'||it.type==='wood')mpSendObjectState(it,false);
 }
 
 function mpSendObjectState(it,held){
-  if(!mpPeer||!mpPeer.open||!it||it.type!=='stone')return;
+if(!mpPeer||!mpPeer.open||!it||(it.type!=='stone'&&it.type!=='wood'))return;
 
   const p=it.o.getWorldPosition(V(0,0,0));
   const q=it.o.getWorldQuaternion(new T.Quaternion());
@@ -349,9 +351,11 @@ function mpSendObjectState(it,held){
     playerId:mpPeer.id,
     itemId:it.id,
     held,
-    x:p.x,y:p.y,z:p.z,
+fixed:!!it.fixed,
+x:p.x,y:p.y,z:p.z,
     qx:q.x,qy:q.y,qz:q.z,qw:q.w,
-    vx:it.v.x,vy:it.v.y,vz:it.v.z
+vx:it.v.x,vy:it.v.y,vz:it.v.z,
+wx:it.w.x,wy:it.w.y,wz:it.w.z
   };
 
   for(const conn of mpConnections.values()){
@@ -541,7 +545,10 @@ function chop(it,p,vel,speed){
   const hit=nearest(it,p);if(!hit.c||hit.d>.13)return false;
   const inv=it.o.getWorldQuaternion(new T.Quaternion()).invert(),dir=vel.clone().applyQuaternion(inv).normalize();
   const c=hit.c,R=(.035+Math.min(speed,7)*.015)/VS;
-  const split=speed>1.8&&Math.abs(dir.y)>.65&&!it.set.has(key([c[0],c[1]-Math.sign(dir.y)*3,c[2]]));
+const minY=Math.min(...it.cells.map(a=>a[1]));
+const maxY=Math.max(...it.cells.map(a=>a[1]));
+const atEnd=c[1]<=minY+3||c[1]>=maxY-3;
+const split=speed>1.8&&Math.abs(dir.y)>.65&&atEnd;
   const ax=Math.abs(dir.x)>Math.abs(dir.z)?2:0,cen=Math.round(it.cells.reduce((n,a)=>n+a[ax],0)/it.cells.length);
   const left=it.cells.filter(a=>split?a[ax]!==cen:Math.hypot(a[0]-c[0],a[1]-c[1],a[2]-c[2])>R);
 if(it.treeId)mpSendTreeChop(it.treeId,left.map(c=>c.slice()));
@@ -817,12 +824,41 @@ function makeShard(pos,flip){
   const it=item(o,'stone');it.sharp=true;it.pts=corners.map(q=>V(q[0],q[1],q[2]*flip));it.r=.07;it.edge=line.map(q=>V(q[0],q[1],q[2]*flip));return it;
 }
 function holdShard(h,it){const d=h.side==='left'?-1:1;h.it=it;it.held=h;it.fixed=false;h.model.g.attach(it.o);it.o.position.set(-d*.03,0,-.03);it.o.rotation.set(0,0,0);}
+
+function mpSendStoneShatter(oldId,one,two,p){
+  if(!mpPeer||!mpPeer.open)return;
+
+  const packet={
+    type:'stoneShatter',
+    playerId:mpPeer.id,
+    oldId,
+    oneId:one.id,
+    twoId:two.id,
+    x:p.x,y:p.y,z:p.z,
+    vx:two.v.x,vy:two.v.y,vz:two.v.z,
+    wx:two.w.x,wy:two.w.y,wz:two.w.z
+  };
+
+  for(const conn of mpConnections.values()){
+    if(conn.open)conn.send(packet);
+  }
+}
+
 function shatter(a,b,p){
   const h=b.it.sharp?a:b;if(h.it.sharp)return;
-  const old=h.it;h.it=null;items.splice(items.indexOf(old),1);old.o.parent.remove(old.o);
-  const one=makeShard(p,1),two=makeShard(p,1);holdShard(h,one);two.v.set(rnd(-.6,.6),.8,rnd(-.6,.6));two.w.set(rnd(-6,6),rnd(-6,6),rnd(-6,6));
+  const old=h.it,oldId=old.id;
+  h.it=null;items.splice(items.indexOf(old),1);old.o.parent.remove(old.o);
+
+  const one=makeShard(p,1),two=makeShard(p,1);
+  holdShard(h,one);
+  two.v.set(rnd(-.6,.6),.8,rnd(-.6,.6));
+  two.w.set(rnd(-6,6),rnd(-6,6),rnd(-6,6));
+
+  mpSendStoneShatter(oldId,one,two,p);
+
   spark(p,0,24);snd('knock',p,1.4);snd('crunch',p,1);buzz(a,1,140);buzz(b,1,140);
 }
+
 // fish
 function catchFish(p){
   const f=fish.find(f=>!f.it&&!f.gone&&f.m.position.distanceTo(p)<.17);if(!f)return null;
@@ -1054,7 +1090,7 @@ function woodHitsWood(a,dt){
   a.ext=a.ext||Math.max(...a.pts.map(p=>p.length()));
   let touching=false;
   for(const b of items){
-    if(b===a||b.type!=='wood'||b.held)continue;
+    if(b===a||b.type!=='wood'||b.held||b.remoteControlled)continue;
     b.ext=b.ext||Math.max(...b.pts.map(p=>p.length()));
     if(a.o.position.distanceTo(b.o.position)>a.ext+b.ext+.1)continue;
     a.o.updateWorldMatrix(true,false);
@@ -1063,20 +1099,41 @@ function woodHitsWood(a,dt){
       const n=p.clone().sub(b.o.localToWorld(local(b,hit.c)));if(n.lengthSq()<1e-6)n.set(0,1,0);n.normalize();
       const r=p.clone().sub(a.o.position),I=.35*a.r*a.r,vn=a.w.clone().cross(r).add(a.v).dot(n);
       a.o.position.addScaledVector(n,(.07-hit.d)*.25);touching=true;
-      if(vn<0){const rn=r.clone().cross(n),j=-vn/(1+rn.lengthSq()/I);a.v.addScaledVector(n,j);a.w.addScaledVector(rn,j/I);if(!b.anchor&&vn<-.6){b.fixed=false;b.v.addScaledVector(n,vn*.3);}}
+      if(vn<0){const rn=r.clone().cross(n),j=-vn/(1+rn.lengthSq()/I);a.v.addScaledVector(n,j);a.w.addScaledVector(rn,j/I);if(!b.anchor&&vn<-.6){
+  b.fixed=false;
+  b.still=0;
+  b.rest=0;
+  b.v.addScaledVector(n,vn*.3);
+  mpSendObjectState(b,false);
+}}
       a.o.updateWorldMatrix(true,false);
     }
   }
-  if(touching){a.w.multiplyScalar(1-3*dt);a.v.x*=1-2*dt;a.v.z*=1-2*dt;}
+  if(touching){
+  a.w.multiplyScalar(1-3*dt);
+  a.v.x*=1-2*dt;
+  a.v.z*=1-2*dt;
+  mpSendObjectState(a,false);
+}
   a.rest=touching&&a.v.length()<.25&&a.w.length()<.8?(a.rest||0)+dt:0;
-  if(a.rest>.6){a.v.set(0,0,0);a.w.set(0,0,0);a.fixed=true;a.rest=0;}
+  if(a.rest>.6){
+  a.v.set(0,0,0);
+  a.w.set(0,0,0);
+  a.fixed=true;
+  a.rest=0;
+  mpSendObjectState(a,false);
+}
 }
 function physics(it,dt){
   if(it.anchor)return;
   if(it.type==='fish')return fishPhysics(it,dt);
   if(it.type==='slice')return slicePhysics(it,dt);
   if(it.type==='frond')return fall(it,dt);
-  if(it.type==='wood'){rigid(it,dt);if(!it.fixed)woodHitsWood(it,dt);return;}
+  if(it.type==='wood'){
+  rigid(it,dt);
+  if(!it.fixed&&!it.remoteControlled)woodHitsWood(it,dt);
+  return;
+}
   if(it.type==='stone'){rigid(it,dt);stoneHitsWood(it);return;}
   if(it.type==='stone')return rigid(it,dt);
   const o=it.o,v=it.v,was=o.position.y;
@@ -1123,18 +1180,33 @@ renderer.setAnimationLoop(ms=>{
     if(it.type==='grass'){rope(it,dt,t);continue;}
     if(it.held){
       if(it.type==='sand')it.o.position.copy(it.held.pos);
-    } else if(!it.fixed)physics(it,dt);
+    } else if(!it.fixed&&!it.remoteControlled)physics(it,dt);
     if(it.type==='sand'&&items.includes(it)){if(!it.dirt)jiggle(it,dt,t);push(it);}
   }
 
-// MULTIPLAYER: update stones being held
+// MULTIPLAYER: update held and moving wood
 if(Date.now()-mpLastObjectSend>100){
   mpLastObjectSend=Date.now();
 
+  // Held stones and wood
   for(const h of hands){
-    if(h.it&&h.it.type==='stone'){
+    if(h.it&&(h.it.type==='stone'||h.it.type==='wood')){
       mpSendObjectState(h.it,true);
     }
+  }
+
+  // Freely moving wood pieces
+  for(const it of items){
+  if(it.type==='wood'&&!it.held&&!it.anchor&&!it.remoteControlled){
+    mpSendObjectState(it,false);
+    }
+  }
+}
+
+// Freely moving stone shards
+for(const it of items){
+  if(it.type==='stone'&&it.sharp&&!it.held&&!it.remoteControlled){
+    mpSendObjectState(it,false);
   }
 }
 
@@ -1349,6 +1421,40 @@ const made=groups.filter(g=>g.length>5).map((g,i)=>{
   return;
 }
 
+if(data.type==='stoneShatter'){
+  if(mpHost){
+    for(const other of mpConnections.values()){
+      if(other.open)other.send(data);
+    }
+  }
+
+  if(data.playerId===mpPeer.id)return;
+
+  const old=items.find(it=>it.id===data.oldId);
+  if(!old)return;
+
+  items.splice(items.indexOf(old),1);
+  old.o.parent.remove(old.o);
+
+  const p=V(data.x,data.y,data.z);
+  const one=makeShard(p,1);
+  const two=makeShard(p,1);
+
+  one.id=data.oneId;
+  two.id=data.twoId;
+  nextItemId=Math.max(nextItemId,data.oneId+1,data.twoId+1);
+
+  one.remoteControlled=true;
+  one.held={remote:true};
+  one.fixed=true;
+
+  two.remoteControlled=true;
+  two.v.set(data.vx,data.vy,data.vz);
+  two.w.set(data.wx,data.wy,data.wz);
+
+  return;
+}
+
 if (data.type === 'objectState') {
   // Host relays the object update to everyone
   if (mpHost) {
@@ -1360,8 +1466,11 @@ if (data.type === 'objectState') {
   // Don't overwrite the copy being controlled by this player
   if (data.playerId === mpPeer.id) return;
 
+
   const it = items.find(item => item.id === data.itemId);
-  if (!it) return;
+if (!it) return;
+
+it.remoteControlled = true;
 
   // Detach it from any local hand or parent
   if (it.o.parent !== scene) scene.attach(it.o);
@@ -1371,14 +1480,14 @@ if (data.type === 'objectState') {
   it.o.quaternion.set(data.qx, data.qy, data.qz, data.qw);
 
   // Stop local physics while another player holds it
-  it.held = data.held ? { remote: true } : null;
-  it.fixed = !!data.held;
+it.held = data.held ? { remote: true } : null;
+it.fixed = data.held ? true : !!data.fixed;
 
   // Apply its velocity when released
-  if (!data.held) {
-    it.v.set(data.vx, data.vy, data.vz);
-  }
-
+if (!data.held) {
+  it.v.set(data.vx, data.vy, data.vz);
+  it.w.set(data.wx||0,data.wy||0,data.wz||0);
+}
   return;
 }
 
