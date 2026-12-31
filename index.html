@@ -544,7 +544,7 @@ function chop(it,p,vel,speed){
   const split=speed>1.8&&Math.abs(dir.y)>.65&&!it.set.has(key([c[0],c[1]-Math.sign(dir.y)*3,c[2]]));
   const ax=Math.abs(dir.x)>Math.abs(dir.z)?2:0,cen=Math.round(it.cells.reduce((n,a)=>n+a[ax],0)/it.cells.length);
   const left=it.cells.filter(a=>split?a[ax]!==cen:Math.hypot(a[0]-c[0],a[1]-c[1],a[2]-c[2])>R);
-if(it.treeId)mpSendTreeChop(it.treeId,left);
+if(it.treeId)mpSendTreeChop(it.treeId,left.map(c=>c.slice()));
   for(let i=0;i<8;i++){const q=chips[chip++%30];q.t=.8;q.m.position.copy(p);q.v.set(rnd(-1,1),rnd(.3,1.8),rnd(-1,1));}
   const map=new Map(left.map(a=>[key(a),a])),groups=[];
   while(map.size){
@@ -554,7 +554,11 @@ if(it.treeId)mpSendTreeChop(it.treeId,left);
   }
   it.o.updateWorldMatrix(true,false);
   const quat=it.o.getWorldQuaternion(new T.Quaternion()),at=mid=>it.o.localToWorld(mid.clone().sub(it.mid));
-const made=groups.filter(g=>g.length>5).map(g=>makeWood(g,quat,at,it.anchor&&g.some(a=>a[1]===0),it.bend));
+const made=groups.filter(g=>g.length>5).map((g,i)=>{
+  const m=makeWood(g,quat,at,it.anchor&&g.some(a=>a[1]===0),it.bend);
+  if(it.treeId)m.treeId=it.treeId+'.'+i;
+  return m;
+});
   if(it.crown){const top=made.slice().sort((a,b)=>Math.max(...b.cells.map(q=>q[1]))-Math.max(...a.cells.map(q=>q[1])))[0];if(top){top.o.updateWorldMatrix(true,false);top.o.attach(it.crown);top.crown=it.crown;if(!top.anchor){const i=crowns.indexOf(it.crown);if(i>=0)crowns.splice(i,1);}}}
   const h=it.held;
   if(h){h.it=null;const free=made.filter(m=>!m.anchor);let best=null,d=1e9;const hp=h.c.getWorldPosition(V(0,0,0));
@@ -1290,8 +1294,7 @@ if(data.type==='treeChop'){
   const tree=items.find(it=>it.treeId===data.treeId);
   if(!tree)return;
 
-  const remaining=new Set(data.cells.map(key));
-  const left=tree.cells.filter(c=>remaining.has(key(c)));
+const left=data.cells;
 
   const map=new Map(left.map(a=>[key(a),a])),groups=[];
 
@@ -1315,9 +1318,11 @@ if(data.type==='treeChop'){
   const quat=tree.o.getWorldQuaternion(new T.Quaternion());
   const at=mid=>tree.o.localToWorld(mid.clone().sub(tree.mid));
 
-  const made=groups.filter(g=>g.length>5).map(g=>
-    makeWood(g,quat,at,tree.anchor&&g.some(a=>a[1]===0),tree.bend)
-  );
+const made=groups.filter(g=>g.length>5).map((g,i)=>{
+  const m=makeWood(g,quat,at,tree.anchor&&g.some(a=>a[1]===0),tree.bend);
+  m.treeId=tree.treeId+'.'+i;
+  return m;
+});
 
   if(tree.crown){
     const top=made.slice().sort((a,b)=>
