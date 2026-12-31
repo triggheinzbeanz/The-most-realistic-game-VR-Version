@@ -1270,6 +1270,14 @@ conn.on('error', err => {
   mpStatus('Connection failed.');
   console.error(err);
 });
+
+  }); // Closes mpPeer.on('open')
+
+  mpPeer.on('error', err => {
+    mpStatus('Connection error: ' + err.type);
+    console.error(err);
+  });
+
   } catch (err) {
     mpStatus(err.message);
   }
