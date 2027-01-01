@@ -1288,7 +1288,7 @@ function mpLoadAvatar(done){
       const box=new T.Box3().setFromObject(mpAvatarTemplate);
       const size=box.getSize(new T.Vector3());
 
-      mpAvatarTemplate.scale.setScalar(1.7/Math.max(size.y,.001));
+      mpAvatarTemplate.scale.setScalar(17/Math.max(size.y,.001));
       mpAvatarTemplate.updateMatrixWorld(true);
 
       const fitted=new T.Box3().setFromObject(mpAvatarTemplate);
