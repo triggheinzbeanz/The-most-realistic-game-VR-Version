@@ -551,7 +551,10 @@ const atEnd=c[1]<=minY+3||c[1]>=maxY-3;
 const split=speed>1.8&&Math.abs(dir.y)>.65&&atEnd;
   const ax=Math.abs(dir.x)>Math.abs(dir.z)?2:0,cen=Math.round(it.cells.reduce((n,a)=>n+a[ax],0)/it.cells.length);
   const left=it.cells.filter(a=>split?a[ax]!==cen:Math.hypot(a[0]-c[0],a[1]-c[1],a[2]-c[2])>R);
-if(it.treeId)mpSendTreeChop(it.treeId,left.map(c=>c.slice()));
+if(it.treeId){
+  console.log('TREE CHOP SENT:',it.treeId,'CELLS LEFT:',left.length);
+  mpSendTreeChop(it.treeId,left.map(c=>c.slice()));
+}
   for(let i=0;i<8;i++){const q=chips[chip++%30];q.t=.8;q.m.position.copy(p);q.v.set(rnd(-1,1),rnd(.3,1.8),rnd(-1,1));}
   const map=new Map(left.map(a=>[key(a),a])),groups=[];
   while(map.size){
@@ -1195,18 +1198,11 @@ if(Date.now()-mpLastObjectSend>100){
     }
   }
 
-  // Freely moving wood pieces
+  // Freely moving stones and wood
   for(const it of items){
-  if(it.type==='wood'&&!it.held&&!it.anchor&&!it.remoteControlled){
-    mpSendObjectState(it,false);
+    if((it.type==='stone'||it.type==='wood')&&!it.held&&!it.fixed&&!it.anchor&&!it.remoteControlled){
+      mpSendObjectState(it,false);
     }
-  }
-}
-
-// Freely moving stone shards
-for(const it of items){
-  if(it.type==='stone'&&it.sharp&&!it.held&&!it.remoteControlled){
-    mpSendObjectState(it,false);
   }
 }
 
@@ -1268,6 +1264,48 @@ let mpLoading = null;
 
 function mpStatus(message) {
   document.getElementById('mpStatus').textContent = message;
+}
+
+let mpAvatarTemplate=null;
+let mpAvatarLoading=false;
+let mpAvatarWaiters=[];
+
+function mpLoadAvatar(done){
+  if(mpAvatarTemplate){
+    done();
+    return;
+  }
+
+  mpAvatarWaiters.push(done);
+  if(mpAvatarLoading)return;
+  mpAvatarLoading=true;
+
+  new T.GLTFLoader().load(
+    'https://raw.githubusercontent.com/triggheinzbeanz/The-most-realistic-game-VR-Version/main/models/DefaultWholeBody.glb',
+    gltf=>{
+      mpAvatarTemplate=gltf.scene;
+
+      const box=new T.Box3().setFromObject(mpAvatarTemplate);
+      const size=box.getSize(new T.Vector3());
+
+      mpAvatarTemplate.scale.setScalar(1.7/Math.max(size.y,.001));
+      mpAvatarTemplate.updateMatrixWorld(true);
+
+      const fitted=new T.Box3().setFromObject(mpAvatarTemplate);
+      mpAvatarTemplate.position.x-=(fitted.min.x+fitted.max.x)/2;
+      mpAvatarTemplate.position.z-=(fitted.min.z+fitted.max.z)/2;
+      mpAvatarTemplate.position.y-=fitted.min.y;
+
+      mpAvatarLoading=false;
+      for(const fn of mpAvatarWaiters.splice(0))fn();
+    },
+    undefined,
+    error=>{
+      mpAvatarLoading=false;
+      console.error('Avatar loading failed:',error);
+      mpAvatarWaiters.length=0;
+    }
+  );
 }
 
 function mpLoadPeerJS() {
@@ -1363,8 +1401,9 @@ if(data.type==='treeChop'){
 
   if(data.playerId===mpPeer.id)return;
 
-  const tree=items.find(it=>it.treeId===data.treeId);
-  if(!tree)return;
+const tree=items.find(it=>it.treeId===data.treeId);
+console.log('TREE CHOP RECEIVED:',data.treeId,'FOUND:',!!tree);
+if(!tree)return;
 
 const left=data.cells;
 
@@ -1504,21 +1543,18 @@ if (data.type !== 'position') return;
     let avatar = mpRemotePlayers.get(data.id);
 
     if (!avatar) {
-      const orb = new T.Mesh(
-        new T.SphereGeometry(.3, 16, 12),
-        new T.MeshStandardMaterial({
-          color: 0x35d9ff,
-          emissive: 0x087799
-        })
-      );
+      avatar=new T.Group();
+      scene.add(avatar);
+      mpRemotePlayers.set(data.id,avatar);
 
-      scene.add(orb);
-      avatar = orb;
-      mpRemotePlayers.set(data.id, avatar);
+      mpLoadAvatar(()=>{
+        if(mpRemotePlayers.get(data.id)!==avatar)return;
+        avatar.add(T.SkeletonUtils.clone(mpAvatarTemplate));
+      });
     }
 
-    avatar.position.set(data.x, data.y + 1.4, data.z);
-    avatar.rotation.y = data.rotationY;
+    avatar.position.set(data.x,data.y,data.z);
+    avatar.rotation.y=data.rotationY;
   });
 
   conn.on('close', () => {
@@ -1527,8 +1563,6 @@ if (data.type !== 'position') return;
     const avatar = mpRemotePlayers.get(conn.peer);
     if (avatar) {
       scene.remove(avatar);
-      avatar.geometry.dispose();
-      avatar.material.dispose();
       mpRemotePlayers.delete(conn.peer);
     }
 
